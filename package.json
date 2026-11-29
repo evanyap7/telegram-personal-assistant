@@ -48,11 +48,11 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.107",
-    "@ai-sdk/google": "^4.0.124",
-    "@ai-sdk/open-responses": "^2.0.89",
+    "@ai-sdk/anthropic": "^4.0.110",
+    "@ai-sdk/google": "^4.0.128",
+    "@ai-sdk/open-responses": "^2.0.91",
     "@ai-sdk/perplexity": "^4.0.36",
-    "ai": "^7.0.179",
+    "ai": "^7.0.183",
     "googleapis": "^176.0.0",
     "next": "16.4.6",
     "react": "19.3.1",
@@ -67,7 +67,7 @@
     "@types/web-push": "^3.6.4",
     "eslint": "^10",
     "eslint-config-next": "16.4.6",
-    "fast-check": "^4.10.3",
+    "fast-check": "^4.11.0",
     "husky": "^9.1.7",
     "tailwindcss": "^4",
     "typescript": "^5"
