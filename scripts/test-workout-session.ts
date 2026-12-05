@@ -14,7 +14,12 @@ import {
   parseWorkoutSession,
 } from "../lib/workout/workout-session";
 import { parseRestTimer } from "../lib/workout/rest-timer-store";
-import { REST_TIMER_LOOKAHEAD_MS } from "../lib/workout/rest-timer";
+import {
+  fireDueRestTimer,
+  REST_TIMER_LOOKAHEAD_MS,
+  REST_TIMER_RETRY_WINDOW_MS,
+  type RestTimerDeps,
+} from "../lib/workout/rest-timer";
 import { columnToA1, formatSheetReps, getBlockInfo, programDayFromWeekDay } from "../lib/workout/ph3-program";
 import { coachLine, exerciseKind, parseRepTarget } from "../lib/workout/coach";
 import { applyEdits, hasSheetCells, removeSwap, upsertSwap, weekdayOf, type PlanEdit } from "../lib/workout/plan-edits";
@@ -470,4 +475,49 @@ function run() {
   console.log("\n  All workout session tests passed.\n");
 }
 
+async function runRestTimerDelivery() {
+  const fake = (overdueMs: number, overrides: Partial<RestTimerDeps> = {}) => {
+    const timer = { chatId: 1, seconds: 90, dueAt: Date.now() - overdueMs, day: 1, exIdx: 0, setIdx: 0 };
+    const session = { day: 1, exIdx: 0, setIdx: 0, logged: [], startedAt: "2026-11-27" };
+    const record = (rowNumber: number, key: string, value: unknown) => ({
+      rowNumber, key, value: JSON.stringify(value), category: "preference" as const,
+      memoryId: key, createdAt: "", updatedAt: "", tags: [],
+    });
+    const calls: string[] = [];
+    const deps: RestTimerDeps = {
+      listMemories: async () => [record(2, "ph3_rest_timer", timer), record(3, "ph3_workout_session", session)],
+      deleteRow: async () => { calls.push("clear"); return true; },
+      getPlan: async () => plan,
+      send: async () => { calls.push("send"); },
+      restore: async (t) => { assert.deepEqual(t, timer); calls.push("restore"); },
+      ...overrides,
+    };
+    return { deps, calls };
+  };
+  const down = async () => { throw new Error("503"); };
+
+  const ok = fake(1_000);
+  assert.equal(await fireDueRestTimer(ok.deps), "sent");
+  assert.deepEqual(ok.calls, ["clear", "send"]);
+
+  const sendFails = fake(1_000, { send: down });
+  await assert.rejects(fireDueRestTimer(sendFails.deps), /503/);
+  assert.deepEqual(sendFails.calls, ["clear", "restore"], "a failed send puts the timer back");
+
+  const planFails = fake(1_000, { getPlan: down });
+  await assert.rejects(fireDueRestTimer(planFails.deps), /503/);
+  assert.deepEqual(planFails.calls, ["clear", "restore"], "a failed plan load puts the timer back");
+
+  const stale = fake(REST_TIMER_RETRY_WINDOW_MS + 1_000, { send: down });
+  await assert.rejects(fireDueRestTimer(stale.deps), /503/);
+  assert.deepEqual(stale.calls, ["clear"], "retries stop once the ping is too old");
+
+  const notCleared = fake(1_000, { send: down, deleteRow: async () => { throw new Error("sheets"); } });
+  await assert.rejects(fireDueRestTimer(notCleared.deps), /503/);
+  assert.deepEqual(notCleared.calls, [], "a timer that was never cleared is not written twice");
+
+  console.log("  ✅ rest timer delivery retries");
+}
+
 run();
+await runRestTimerDelivery();

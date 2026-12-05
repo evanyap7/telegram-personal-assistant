@@ -46,6 +46,17 @@ export async function startRestTimer(
   return timer;
 }
 
+/** Puts back a timer whose ping could not be delivered, unless a newer one has started since. */
+export async function restoreRestTimer(timer: RestTimer): Promise<void> {
+  if (await loadRestTimer()) return;
+  await saveMemory({
+    category: "preference",
+    key: MEMORY_TIMER_KEY,
+    value: JSON.stringify(timer),
+    tags: ["ph3", "workout", "timer"],
+  });
+}
+
 export async function clearRestTimer(): Promise<void> {
   await deleteMemory(MEMORY_TIMER_KEY);
 }

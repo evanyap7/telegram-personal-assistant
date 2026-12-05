@@ -3,7 +3,7 @@ import { pushIfProactive } from "../app/push-default";
 import { deleteMemoryRow, listAllMemories } from "../memory";
 import { getDayPlan, MEMORY_SESSION_KEY } from "./ph3-program";
 import { applyEdits } from "./plan-edits";
-import { MEMORY_TIMER_KEY, parseRestTimer } from "./rest-timer-store";
+import { MEMORY_TIMER_KEY, parseRestTimer, restoreRestTimer, type RestTimer } from "./rest-timer-store";
 import {
   buildSetPrompt,
   buildWorkoutActiveInlineKeyboard,
@@ -17,7 +17,26 @@ import {
  */
 export const REST_TIMER_LOOKAHEAD_MS = 5_000;
 
+/** A ping that fails to send is retried by later cron runs until it is this overdue. */
+export const REST_TIMER_RETRY_WINDOW_MS = 5 * 60_000;
+
 export type RestTimerResult = "none" | "pending" | "sent" | "skipped";
+
+export interface RestTimerDeps {
+  listMemories: typeof listAllMemories;
+  deleteRow: typeof deleteMemoryRow;
+  getPlan: typeof getDayPlan;
+  send: (...args: Parameters<typeof sendTelegramMessage>) => Promise<void>;
+  restore: (timer: RestTimer) => Promise<void>;
+}
+
+const DEFAULT_DEPS: RestTimerDeps = {
+  listMemories: listAllMemories,
+  deleteRow: deleteMemoryRow,
+  getPlan: getDayPlan,
+  send: sendTelegramMessage,
+  restore: restoreRestTimer,
+};
 
 /**
  * Called by the per-minute cron. Sends the "rest is over" message for a due timer, waiting out
@@ -27,10 +46,12 @@ export type RestTimerResult = "none" | "pending" | "sent" | "skipped";
  * 1. Reads the Memory sheet once to get both the timer and the session in a single round trip.
  * 2. Clears the timer row directly by row number (no re-fetching the sheet).
  * 3. Runs plan loading, timer row clearing, and sleep concurrently.
+ *
+ * If the plan load or the send fails, the cleared timer is put back so a later run retries it.
  */
-export async function fireDueRestTimer(): Promise<RestTimerResult> {
+export async function fireDueRestTimer(deps: RestTimerDeps = DEFAULT_DEPS): Promise<RestTimerResult> {
   // Single round-trip to Google Sheets fetches all active memories (timer + session)
-  const memories = await listAllMemories();
+  const memories = await deps.listMemories();
   const timerRecord = memories.find(
     (m) => m.key.toLowerCase() === MEMORY_TIMER_KEY.toLowerCase() && m.category === "preference"
   );
@@ -55,33 +76,42 @@ export async function fireDueRestTimer(): Promise<RestTimerResult> {
     session.setIdx !== timer.setIdx;
 
   // Clear timer directly by row number and fetch the plan concurrently during the wait
-  const clearPromise = deleteMemoryRow(timerRecord.rowNumber).catch((err) => {
+  const clearPromise = deps.deleteRow(timerRecord.rowNumber).catch((err) => {
     console.error("rest_timer.clear_failed", err);
     return false;
   });
 
-  const planPromise = moved ? Promise.resolve(null) : getDayPlan(timer.day);
+  const planPromise = moved ? Promise.resolve(null) : deps.getPlan(timer.day);
   planPromise.catch(() => {});
 
   if (wait > 0) {
     await new Promise((resolve) => setTimeout(resolve, wait));
   }
 
-  await clearPromise;
+  const cleared = await clearPromise;
 
   if (moved) return "skipped";
 
-  const dayPlan = await planPromise;
-  if (!dayPlan) return "skipped";
+  let restText: string;
+  try {
+    const dayPlan = await planPromise;
+    if (!dayPlan) return "skipped";
 
-  const plan = applyEdits(dayPlan, session.edits ?? []);
-  const restText = [
-    "⏱ *Rest is over — you're up.*",
-    "",
-    buildSetPrompt(plan, session.exIdx, session.setIdx),
-  ].join("\n");
+    const plan = applyEdits(dayPlan, session.edits ?? []);
+    restText = [
+      "⏱ *Rest is over — you're up.*",
+      "",
+      buildSetPrompt(plan, session.exIdx, session.setIdx),
+    ].join("\n");
 
-  await sendTelegramMessage(timer.chatId, restText, buildWorkoutActiveInlineKeyboard());
+    await deps.send(timer.chatId, restText, buildWorkoutActiveInlineKeyboard());
+  } catch (error) {
+    if (cleared && Date.now() - timer.dueAt < REST_TIMER_RETRY_WINDOW_MS) {
+      await deps.restore(timer).catch((err) => console.error("rest_timer.restore_failed", err));
+    }
+    throw error;
+  }
+
   await pushIfProactive({ push: true }, "Rest is over", restText);
   return "sent";
 }
