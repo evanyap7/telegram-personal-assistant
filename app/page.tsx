@@ -7,7 +7,6 @@ import {
   IconPubSub,
   IconMicrophone,
   IconCameraScan,
-  IconCalendar,
   IconClock,
   IconShield,
   IconTerminal,
@@ -26,14 +25,13 @@ import {
   IconDumbbell,
 } from "@/components/icons";
 
-type ShowcaseKey = "apple-pay" | "paylah" | "voice" | "vision" | "calendar" | "workout";
+type ShowcaseKey = "apple-pay" | "paylah" | "voice" | "vision" | "workout";
 
 const ACCENT: Record<ShowcaseKey, { bg: string; border: string; text: string; badge: string }> = {
   "apple-pay": { bg: "bg-[#4d7cff]", border: "border-[#4d7cff]", text: "text-white", badge: "bg-[#4d7cff] text-white" },
   paylah: { bg: "bg-[#9b6bff]", border: "border-[#9b6bff]", text: "text-white", badge: "bg-[#9b6bff] text-white" },
   voice: { bg: "bg-[#ffd21f]", border: "border-[#ffd21f]", text: "text-[#0a0a0a]", badge: "bg-[#ffd21f] text-[#0a0a0a]" },
   vision: { bg: "bg-[#3ecf6e]", border: "border-[#3ecf6e]", text: "text-[#0a0a0a]", badge: "bg-[#3ecf6e] text-[#0a0a0a]" },
-  calendar: { bg: "bg-[#2bd4c7]", border: "border-[#2bd4c7]", text: "text-[#0a0a0a]", badge: "bg-[#2bd4c7] text-[#0a0a0a]" },
   workout: { bg: "bg-[#ff8a3d]", border: "border-[#ff8a3d]", text: "text-[#0a0a0a]", badge: "bg-[#ff8a3d] text-[#0a0a0a]" },
 };
 
@@ -194,36 +192,6 @@ export default function Home() {
         status: "active",
       },
     },
-    calendar: {
-      title: "Dual-Calendar Agenda",
-      badge: "Google Calendar API v3",
-      icon: <IconCalendar className="w-4 h-4" />,
-      description:
-        "Schedules across separate Personal and Work calendars with automated conflict detection, Singapore Timezone localization, and cryptographic confirmation safeguards.",
-      terminal: [
-        { role: "device", label: "USER_PROMPT", text: "Prompt: 'Schedule gym tomorrow 7:30pm to 9pm on personal'" },
-        { role: "system", label: "CONFLICT_CHECK", text: "Cross-queried Personal & Work schedules [0 conflicts]" },
-        { role: "ai", label: "TIMEZONE_RESOLVE", text: "Intent: calendar_schedule • SGT timezone conversion resolved" },
-        { role: "bot", label: "TELEGRAM", text: "Dispatched cryptographic confirmation card (5 min TTL)" },
-      ],
-      previewCard: {
-        header: "Event Confirmation Required",
-        lines: [
-          { label: "Event Title", value: "Gym Session" },
-          { label: "Target Calendar", value: "Personal Calendar" },
-          { label: "Time Window", value: "Tomorrow • 7:30 PM - 9:00 PM (SGT)" },
-          { label: "Security", value: "Single-use HMAC confirmation token" },
-        ],
-      },
-      sheetRow: {
-        timestamp: "Tomorrow @ 7:30 PM",
-        type: "calendar_event",
-        amount: "1h 30m",
-        category: "Health & Fitness",
-        description: "Gym Session (Personal Calendar)",
-        status: "confirmed",
-      },
-    },
     workout: {
       title: "Conversational Workout Tracker",
       badge: "Tool-Calling Agent",
@@ -257,11 +225,12 @@ export default function Home() {
   };
 
   const commands = [
-    { cmd: "/agenda", desc: "View today's schedule across all connected Google calendars", category: "Calendar" },
-    { cmd: "/calendar list", desc: "List all upcoming events for the next 7 days", category: "Calendar" },
     { cmd: "/finance summary", desc: "View spending breakdown by category with % analytics", category: "Finance" },
     { cmd: "/finance list", desc: "View recent active finance transactions in Google Sheets", category: "Finance" },
-    { cmd: "/paylah", desc: "Run on-demand sync of recent DBS PayLah email receipts", category: "Fintech" },
+    { cmd: "/sync", desc: "Run on-demand sync of recent DBS PayLah! and Grab email receipts", category: "Fintech" },
+    { cmd: "/budget", desc: "Monthly budget, category caps and pacing", category: "Finance" },
+    { cmd: "/split 80 Alex Ben", desc: "Split a bill and record who owes whom", category: "Finance" },
+    { cmd: "/recurring", desc: "List subscriptions that log themselves on each renewal", category: "Finance" },
     { cmd: "/workout", desc: "Start today's guided session (also /gym), prompting set by set", category: "Workout" },
     { cmd: "/workout stats", desc: "View your lifting progress and workout dashboard", category: "Workout" },
     { cmd: "/workoutday 12", desc: "Set which day of the 90-day program you're on", category: "Workout" },
@@ -365,9 +334,9 @@ export default function Home() {
           </h1>
 
           <p className="mt-6 text-base sm:text-lg text-[#0a0a0a]/70 max-w-2xl leading-relaxed font-medium">
-            EGO, short for Everything Gets Optimized, is a serverless assistant orchestrating Apple Pay NFC tap webhooks, DBS PayLah
-            real-time push receipts, Opus voice buffers, and receipt vision OCR into
-            Google Sheets &amp; Calendar in under 3 seconds.
+            EGO, short for Everything Gets Optimized, is a serverless money and training coach orchestrating Apple Pay NFC tap
+            webhooks, DBS PayLah real-time push receipts, Opus voice buffers, receipt vision OCR and a 90-day lifting program
+            into Google Sheets in under 3 seconds.
           </p>
 
           {/* Quick Filter Switchers */}
@@ -380,7 +349,6 @@ export default function Home() {
               { id: "paylah", label: "DBS PayLah! Push", icon: <IconPubSub className="w-3.5 h-3.5" /> },
               { id: "voice", label: "Voice Memo", icon: <IconMicrophone className="w-3.5 h-3.5" /> },
               { id: "vision", label: "Receipt Vision", icon: <IconCameraScan className="w-3.5 h-3.5" /> },
-              { id: "calendar", label: "Dual Calendar", icon: <IconCalendar className="w-3.5 h-3.5" /> },
               { id: "workout", label: "Workout Agent", icon: <IconDumbbell className="w-3.5 h-3.5" /> },
             ].map((chip) => (
               <button
@@ -407,7 +375,7 @@ export default function Home() {
             {[
               { label: "Fintech Latency", value: "< 3s", sub: "NFC Tap & Pub/Sub Push", icon: <IconClock className="w-4 h-4" />, accent: "bg-[#ffd21f]" },
               { label: "Extraction Accuracy", value: "100%", sub: "Regex + LLM Fast-Path", icon: <IconCheck className="w-4 h-4" />, accent: "bg-[#3ecf6e]" },
-              { label: "Dual-Calendar Engine", value: "2-Way", sub: "Personal & Work routing", icon: <IconCalendar className="w-4 h-4" />, accent: "bg-[#2bd4c7]" },
+              { label: "Training Coach", value: "90-Day", sub: "PH3 program, set by set", icon: <IconDumbbell className="w-4 h-4" />, accent: "bg-[#2bd4c7]" },
               { label: "Security Safeguards", value: "0-Trust", sub: "HMAC single-use tokens", icon: <IconShield className="w-4 h-4" />, accent: "bg-[#ff5c5c]" },
             ].map((metric) => (
               <div key={metric.label} className="nb-card p-4 rounded-xl text-left">
@@ -449,7 +417,6 @@ export default function Home() {
                   { id: "paylah", label: "DBS PayLah!", tag: "Pub/Sub", icon: <IconPubSub className="w-3.5 h-3.5" /> },
                   { id: "voice", label: "Voice Note", tag: "Opus RAM", icon: <IconMicrophone className="w-3.5 h-3.5" /> },
                   { id: "vision", label: "Receipt Vision", tag: "OCR", icon: <IconCameraScan className="w-3.5 h-3.5" /> },
-                  { id: "calendar", label: "Dual Calendar", tag: "Agenda", icon: <IconCalendar className="w-3.5 h-3.5" /> },
                   { id: "workout", label: "Workout Agent", tag: "Tools", icon: <IconDumbbell className="w-3.5 h-3.5" /> },
                 ] as const
               ).map((tab) => {
@@ -786,28 +753,28 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Bento 3: Dual Calendar */}
+            {/* Bento 3: Bill Splitting */}
             <div className="nb-card p-7 rounded-2xl flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between mb-4">
                   <div className="p-3 rounded-xl bg-[#2bd4c7] border-2 border-[#0a0a0a] text-[#0a0a0a]">
-                    <IconCalendar className="w-6 h-6" />
+                    <IconSheetTable className="w-6 h-6" />
                   </div>
                   <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-[#0a0a0a] px-2.5 py-1 rounded-md bg-[#fdf6e9] border-2 border-[#0a0a0a]">
-                    Calendar Engine
+                    IOU Ledger
                   </span>
                 </div>
                 <h3 className="font-display text-lg text-[#0a0a0a] mb-2">
-                  Dual-Calendar Routing
+                  Bill Splits &amp; Subscriptions
                 </h3>
                 <p className="text-xs sm:text-sm text-[#0a0a0a]/70 leading-relaxed font-medium">
-                  Syncs across Personal and Work calendars with automated conflict checks and Singapore Time localization.
+                  Splits bills with tip and GST, tracks who owes whom, and logs recurring subscriptions on each renewal date.
                 </p>
               </div>
 
               <div className="mt-6 pt-5 border-t-2 border-[#0a0a0a]/10 flex items-center justify-between text-xs">
-                <span className="text-[#0a0a0a]/50">Calendar Routing</span>
-                <span className="font-mono font-bold text-[#0a0a0a]">Personal & Work</span>
+                <span className="text-[#0a0a0a]/50">Money Routing</span>
+                <span className="font-mono font-bold text-[#0a0a0a]">Splits &amp; Subs</span>
               </div>
             </div>
 
@@ -826,7 +793,7 @@ export default function Home() {
                   Vision &amp; Receipt OCR
                 </h3>
                 <p className="text-xs sm:text-sm text-[#0a0a0a]/70 leading-relaxed font-medium">
-                  Extracts up to 30 line items from bills, flyers, or timetable photos with subtotal and GST breakdown.
+                  Extracts up to 25 line items from receipts, bank statements, or subscription screens with subtotal and GST breakdown.
                 </p>
               </div>
 
@@ -942,7 +909,7 @@ export default function Home() {
                 {
                   step: "04",
                   title: "Storage & Feedback",
-                  desc: "Google Sheets / Calendar append & interactive Telegram callback dispatch.",
+                  desc: "Google Sheets append & interactive Telegram callback dispatch.",
                   badge: "Workspace API",
                   icon: <IconDatabase className="w-4 h-4" />,
                   accent: "bg-[#3ecf6e]",
@@ -986,7 +953,7 @@ export default function Home() {
 
               {/* Filter Pills */}
               <div className="flex items-center gap-1.5 p-1 rounded-lg bg-[#fdf6e9] border-2 border-[#0a0a0a] text-xs">
-                {["All", "Calendar", "Finance", "Fintech", "Workout", "System"].map((cat) => (
+                {["All", "Finance", "Fintech", "Workout", "System"].map((cat) => (
                   <button
                     key={cat}
                     type="button"

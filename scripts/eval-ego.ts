@@ -2,7 +2,7 @@
  * EGO routing eval.
  *
  * Runs each case through the real orchestrator prompt with STUB tools (nothing is
- * written to Sheets/Calendar/Telegram) and checks which tools the model chose.
+ * written to Sheets/Telegram) and checks which tools the model chose.
  *
  * Usage:
  *   npm run eval:ego             # live model (needs ANTHROPIC_API_KEY)
@@ -37,7 +37,6 @@ async function run() {
     dispatchIntent: async () => ({ handled: true, completionStatus: "stub" }),
     askFinance: async () => true,
     askWorkout: async () => true,
-    search: async () => "Stub search answer.",
     processPendingImage: async () => true,
     markNotified: () => {},
     onToolCall: (name) => used.push(name),

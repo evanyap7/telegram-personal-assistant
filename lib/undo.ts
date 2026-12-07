@@ -1,5 +1,3 @@
-import { deleteCalendarEvent } from "./calendar";
-import { uncompleteTodo, deleteTodo } from "./todos";
 import {
   softDeleteTransaction,
   restoreTransaction,
@@ -31,33 +29,6 @@ async function executeUndoPayload(
 ): Promise<{ success: boolean; message: string }> {
   try {
     switch (action.type) {
-      case "calendar_event_created": {
-        const { calendarName, eventId } = action.data;
-        if (!eventId) {
-          return { success: false, message: "Missing event ID for calendar undo." };
-        }
-        await deleteCalendarEvent({
-          calendarName: calendarName === "work" ? "work" : "personal",
-          eventId,
-        });
-        return {
-          success: true,
-          message: `↩️ Undone: Deleted calendar event (${action.description}).`,
-        };
-      }
-
-      case "calendar_batch_created": {
-        const calendarName = action.data.calendarName === "work" ? "work" : "personal";
-        const eventIds: string[] = JSON.parse(action.data.eventIds || "[]");
-        await Promise.all(
-          eventIds.map((eventId) => deleteCalendarEvent({ calendarName, eventId }))
-        );
-        return {
-          success: true,
-          message: `↩️ Undone: Deleted ${eventIds.length} created calendar events.`,
-        };
-      }
-
       case "finance_transaction_created": {
         const { transactionId } = action.data;
         if (!transactionId) {
@@ -105,42 +76,6 @@ async function executeUndoPayload(
               message: `↩️ Undone: Reverted edit (${action.description}).`,
             }
           : { success: false, message: "Couldn't find that transaction to revert." };
-      }
-
-      case "todo_completed": {
-        const { taskId } = action.data;
-        if (!taskId) {
-          return { success: false, message: "Missing task ID for todo undo." };
-        }
-        const res = await uncompleteTodo(taskId);
-        if (!res.success) {
-          return { success: false, message: "Failed to restore task." };
-        }
-        return {
-          success: true,
-          message: `↩️ Undone: Reopened task "${res.todo?.task ?? action.description}".`,
-        };
-      }
-
-      case "todo_created": {
-        const { taskId } = action.data;
-        if (!taskId) {
-          return { success: false, message: "Missing task ID for todo undo." };
-        }
-        await deleteTodo(taskId);
-        return {
-          success: true,
-          message: `↩️ Undone: Removed task (${action.description}).`,
-        };
-      }
-
-      case "todo_batch_created": {
-        const taskIds: string[] = JSON.parse(action.data.taskIds || "[]");
-        await Promise.all(taskIds.map((id) => deleteTodo(id)));
-        return {
-          success: true,
-          message: `↩️ Undone: Removed ${taskIds.length} newly added tasks.`,
-        };
       }
 
       case "workout_logged": {

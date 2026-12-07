@@ -3,7 +3,7 @@ import { runEgo } from "@/lib/agent/ego-orchestrator";
 import { getRecentChatHistory } from "@/lib/chat-history";
 import { getLatestTransaction } from "@/lib/finance";
 import { resolveRepliedTransaction } from "@/lib/handlers/finance-handler";
-import { getLatestPendingImage, getLatestUserCalendarContext } from "@/lib/pending-actions";
+import { getLatestPendingImage } from "@/lib/pending-actions";
 import { dispatchCommand } from "@/lib/telegram/command-router";
 import { egoTurnFromMessage, type EgoTurn } from "@/lib/telegram/ego-turn";
 import type { TelegramUpdate } from "@/lib/telegram-types";
@@ -57,12 +57,11 @@ export async function handleEgoTurn(turn: EgoTurn): Promise<{ completionStatus?:
   }
 
   const replyPhotos = replyTo?.photo;
-  const [history, userCalendarContext, latestTxn, repliedTxn, pendingImage] = await timeStage(
+  const [history, latestTxn, repliedTxn, pendingImage] = await timeStage(
     "history",
     () =>
       Promise.all([
         getRecentChatHistory(userId, 8),
-        getLatestUserCalendarContext(userId),
         getLatestTransaction(),
         replyTo ? resolveRepliedTransaction(replyTo) : Promise.resolve(null),
         replyPhotos?.length ? Promise.resolve(null) : getLatestPendingImage(userId),
@@ -78,7 +77,6 @@ export async function handleEgoTurn(turn: EgoTurn): Promise<{ completionStatus?:
     inputMode,
     messageDate: date,
     history,
-    userCalendarContext,
     targetTransaction: repliedTxn || latestTxn,
     repliedToText: replyTo?.text,
     repliedPhotoFileIds: replyPhotos?.length

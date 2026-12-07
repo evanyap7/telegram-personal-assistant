@@ -4,8 +4,6 @@ import { isAuthorizedCronRequest } from "@/lib/security";
 import { pruneExpiredPendingActions } from "@/lib/pending-actions";
 import { pruneOldChatHistory } from "@/lib/chat-history";
 import { pruneUpdateLog } from "@/lib/finance";
-import { createDefaultGuestDeps } from "@/lib/guest";
-import { expireStaleBookings } from "@/lib/guest/owner-actions";
 import { createDefaultDraftDeps, runDraftExpiryPass } from "@/lib/handlers/portfolio-draft";
 
 export const dynamic = "force-dynamic";
@@ -20,17 +18,6 @@ export async function GET(req: NextRequest) {
     const pendingRes = await pruneExpiredPendingActions(24);
     const chatRes = await pruneOldChatHistory(30);
     const updateLogRes = await pruneUpdateLog(7);
-
-    // Guest booking expiry must never fail the rest of the cleanup.
-    let guestExpired = 0;
-    try {
-      guestExpired = await expireStaleBookings(createDefaultGuestDeps());
-    } catch (guestError) {
-      console.error(
-        "Guest booking expiry failed:",
-        guestError instanceof Error ? guestError.message : "unknown error"
-      );
-    }
 
     // Portfolio drafts: re-ping at 6 days, expire at 7. Must never fail the rest of the cleanup.
     let portfolioDrafts = { repinged: 0, expired: 0 };
@@ -59,7 +46,6 @@ export async function GET(req: NextRequest) {
         pruned: updateLogRes.prunedCount,
         remaining: updateLogRes.remainingCount,
       },
-      guestBookingsExpired: guestExpired,
     });
   } catch (error: unknown) {
     console.error("Cleanup cron failed:", error);

@@ -2,41 +2,29 @@ import type { InlineKeyboardMarkup } from "../telegram";
 
 export const BOT_COMMANDS: Array<{ command: string; description: string }> = [
   { command: "menu", description: "Open control panel" },
-  { command: "gym", description: "Start workout or view strength stats" },
-  { command: "agenda", description: "View today's schedule" },
-  { command: "todo", description: "View active to-do list" },
-  { command: "todotoday", description: "View today's tasks" },
-  { command: "calendar", description: "Upcoming calendar events" },
-  { command: "freeslots", description: "Find available free time windows" },
+  { command: "gym", description: "Start today's workout" },
+  { command: "rest", description: "Workout rest timer settings" },
   { command: "finance", description: "Spending summary & quick commands" },
   { command: "budget", description: "Monthly budget & category caps" },
   { command: "finance_summary", description: "Monthly spending breakdown" },
   { command: "finance_list", description: "Recent active transactions" },
-  { command: "reminders", description: "Check upcoming reminders" },
-  { command: "recurring", description: "Subscriptions & recurring tasks" },
+  { command: "recurring", description: "Subscriptions" },
   { command: "split", description: "Split bill (e.g. /split 80 Alex Ben)" },
   { command: "owed", description: "IOU balances" },
-  { command: "inbox", description: "Triage unread Gmail inbox" },
   { command: "sync", description: "Sync recent DBS & Grab transactions" },
   { command: "export", description: "Export monthly transactions CSV" },
-  { command: "rest", description: "Workout rest timer settings" },
   { command: "credits", description: "AI credit balances & Claude fallback" },
   { command: "help", description: "Show the EGO guide" },
 ];
 
-/**
- * Clean, compact 4-hub grid instead of 20 button clutter
- */
+export type SubmenuCategory = "finance" | "workout";
+
 export function getCompactDashboardMarkup(): InlineKeyboardMarkup {
   return {
     inline_keyboard: [
       [
-        { text: "📅 Calendar", callback_data: "menu:calendar" },
-        { text: "💰 Finances", callback_data: "menu:finance" },
-      ],
-      [
-        { text: "🏋️ Workouts", callback_data: "menu:workout" },
-        { text: "📋 Tasks", callback_data: "menu:tasks" },
+        { text: "💰 Money", callback_data: "menu:finance" },
+        { text: "🏋️ Training", callback_data: "menu:workout" },
       ],
     ],
   };
@@ -47,42 +35,22 @@ export function getCompactDashboardText(): string {
     "🤖 *EGO Control Panel*",
     "_Everything Gets Optimized_",
     "",
-    "Tap a category below, type `/` for quick commands, or speak naturally:",
+    "Tap a hub below, type `/` for quick commands, or just talk to me:",
     "",
-    "• 📅 *Calendar*: Daily agenda, 7-day schedule & free slots",
-    "• 💰 *Finances*: Monthly spending, budget caps & sync",
-    "• 🏋️ *Workouts*: School/CSC progressive overload tracking",
-    "• 📋 *Tasks*: Single & batch to-dos, reminders & subscriptions",
+    "• 💰 *Money*: spending, budgets, subscriptions, bill splits & sync",
+    "• 🏋️ *Training*: today's PH3 session, rest timer & strength stats",
     "• 🧠 *Credits*: /credits shows AI balances and the Claude fallback",
   ].join("\n");
 }
 
-export function getSubmenuMarkup(category: "calendar" | "finance" | "workout" | "tasks"): {
+export function getSubmenuMarkup(category: SubmenuCategory): {
   text: string;
   markup: InlineKeyboardMarkup;
 } {
   switch (category) {
-    case "calendar":
-      return {
-        text: "📅 *Calendar Hub*\n\nView schedules or check reminders:",
-        markup: {
-          inline_keyboard: [
-            [
-              { text: "Today's Agenda", callback_data: "menu:agenda" },
-              { text: "Next 7 Days", callback_data: "menu:cal_week" },
-            ],
-            [
-              { text: "Find Free Slots", callback_data: "menu:freeslots" },
-              { text: "Check Reminders", callback_data: "menu:reminders" },
-            ],
-            [{ text: "« Back to Dashboard", callback_data: "menu:home" }],
-          ],
-        },
-      };
-
     case "finance":
       return {
-        text: "💰 *Finance Hub*\n\nCheck balances, budgets, or sync transactions:",
+        text: "💰 *Money Hub*\n\nCheck balances, budgets, or sync transactions:",
         markup: {
           inline_keyboard: [
             [
@@ -93,6 +61,11 @@ export function getSubmenuMarkup(category: "calendar" | "finance" | "workout" | 
               { text: "Budget Progress", callback_data: "menu:budget" },
               { text: "Sync DBS & Grab", callback_data: "menu:sync" },
             ],
+            [
+              { text: "🔁 Subscriptions", callback_data: "menu:recurring" },
+              { text: "🤝 IOUs", callback_data: "menu:owed" },
+            ],
+            [{ text: "📊 Export CSV", callback_data: "menu:export" }],
             [{ text: "« Back to Dashboard", callback_data: "menu:home" }],
           ],
         },
@@ -100,7 +73,7 @@ export function getSubmenuMarkup(category: "calendar" | "finance" | "workout" | 
 
     case "workout":
       return {
-        text: "🏋️ *Workout Hub*\n\nStart today's guided PH3 workout or view strength progress:",
+        text: "🏋️ *Training Hub*\n\nStart today's guided PH3 workout or view strength progress:",
         markup: {
           inline_keyboard: [
             [{ text: "🏋️ Start Today's Workout", callback_data: "menu:workout_start" }],
@@ -108,21 +81,6 @@ export function getSubmenuMarkup(category: "calendar" | "finance" | "workout" | 
               { text: "📊 Strength Stats", callback_data: "menu:workout_stats" },
               { text: "⚙️ Setup Dashboard Sheet", callback_data: "menu:workout_setup_sheet" },
             ],
-            [{ text: "« Back to Dashboard", callback_data: "menu:home" }],
-          ],
-        },
-      };
-
-    case "tasks":
-      return {
-        text: "📋 *Tasks Hub*\n\nManage to-dos and recurring items:",
-        markup: {
-          inline_keyboard: [
-            [
-              { text: "Active Tasks", callback_data: "menu:todos" },
-              { text: "Today's Tasks", callback_data: "menu:todos_today" },
-            ],
-            [{ text: "🔁 Subscriptions", callback_data: "menu:recurring" }],
             [{ text: "« Back to Dashboard", callback_data: "menu:home" }],
           ],
         },

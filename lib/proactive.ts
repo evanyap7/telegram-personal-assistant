@@ -1,5 +1,3 @@
-import { getUpcomingSchedule, type ScheduleEventItem } from "./calendar";
-import { listTodos, type TodoItem } from "./todos";
 import { getMonthlyBudgetStatus, type MonthlyBudgetStatus } from "./budget";
 import {
   getFinanceSummary,
@@ -10,220 +8,149 @@ import {
   type CategorySpending,
 } from "./finance";
 import { sendTelegramMessage } from "./telegram";
-import { pushIfProactive, type ProactiveSendOptions } from "./app/push-default";
-import { formatCalendarDate } from "./handlers/calendar-handler";
-import { triageUnreadInbox, type InboxTriageSummary } from "./inbox-triage";
+import { getDayPlan, getUserPH3Progress } from "./workout/ph3-program";
 
-function getSingaporeDayBounds(): {
-  startIso: string;
-  endIso: string;
-  todayStr: string;
-  daysRemainingInMonth: number;
-  monthName: string;
-} {
+// Briefings cover money and training only. Agenda, to-dos and inbox moved to Muse.
+
+function getSingaporeMonthContext(): { daysRemainingInMonth: number; monthName: string } {
   const now = new Date();
-  const sgFormatter = new Intl.DateTimeFormat("en-CA", {
+  const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Singapore",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  });
-  const parts = sgFormatter.formatToParts(now);
+  }).formatToParts(now);
   const year = Number(parts.find((p) => p.type === "year")?.value);
   const month = Number(parts.find((p) => p.type === "month")?.value);
   const day = Number(parts.find((p) => p.type === "day")?.value);
 
-  const todayStr = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-
-  // SGT is UTC+8
-  const startIso = new Date(Date.UTC(year, month - 1, day, -8, 0, 0, 0)).toISOString();
-  const endIso = new Date(Date.UTC(year, month - 1, day, 15, 59, 59, 999)).toISOString();
-
-  // Days in month
   const totalDaysInMonth = new Date(year, month, 0).getDate();
   const daysRemainingInMonth = Math.max(1, totalDaysInMonth - day + 1);
-
   const monthName = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Singapore",
     month: "long",
   }).format(now);
 
-  return { startIso, endIso, todayStr, daysRemainingInMonth, monthName };
+  return { daysRemainingInMonth, monthName };
 }
 
-function getSingaporeTomorrowBounds(): {
-  startIso: string;
-  endIso: string;
-  tomorrowStr: string;
-} {
-  const now = new Date();
-  const sgFormatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Singapore",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  // Tomorrow
-  const tParts = sgFormatter.formatToParts(new Date(now.getTime() + 24 * 60 * 60 * 1000));
-  const tYear = Number(tParts.find((p) => p.type === "year")?.value);
-  const tMonth = Number(tParts.find((p) => p.type === "month")?.value);
-  const tDay = Number(tParts.find((p) => p.type === "day")?.value);
+const NO_BUDGET = {
+  hasBudget: false,
+  budget: 0,
+  totalExpenses: 0,
+  remaining: 0,
+  currency: "SGD",
+  monthName: "",
+  percentUsed: 0,
+  isOverBudget: false,
+} as MonthlyBudgetStatus;
 
-  const tomorrowStr = `${tYear}-${String(tMonth).padStart(2, "0")}-${String(tDay).padStart(2, "0")}`;
-  const startIso = new Date(Date.UTC(tYear, tMonth - 1, tDay, -8, 0, 0, 0)).toISOString();
-  const endIso = new Date(Date.UTC(tYear, tMonth - 1, tDay, 15, 59, 59, 999)).toISOString();
+const EMPTY_TODAY = {
+  period: "today",
+  totalIncome: 0,
+  totalExpense: 0,
+  netSavings: 0,
+  currency: "SGD",
+  transactionCount: 0,
+  categories: [],
+} as FinanceSummary;
 
-  return { startIso, endIso, tomorrowStr };
+/** Today's PH3 session as the brief shows it; null when the plan could not be read. */
+export interface TrainingPreview {
+  week: number;
+  day: number;
+  title: string;
+  isRestDay: boolean;
+  exercises: Array<{ name: string; sets: number }>;
 }
 
-function formatEventTime(isoString: string, isAllDay: boolean): string {
-  if (isAllDay) return "All day";
-  if (!isoString) return "";
+async function loadTrainingPreview(): Promise<TrainingPreview | null> {
   try {
-    const d = new Date(isoString);
-    return new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Singapore",
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    }).format(d);
-  } catch {
-    return "";
+    const progress = await getUserPH3Progress();
+    const plan = await getDayPlan(progress.currentDay);
+    return {
+      week: plan.week,
+      day: plan.day,
+      title: plan.dayTitle.replace(/^Day\s+\d+\s*/i, "").trim(),
+      isRestDay: plan.isRestDay || plan.exercises.length === 0,
+      exercises: plan.exercises.map((ex) => ({ name: ex.exercise, sets: ex.sets.length })),
+    };
+  } catch (error) {
+    console.error("brief.training_preview_failed", error);
+    return null;
   }
 }
 
+function budgetLines(
+  status: MonthlyBudgetStatus,
+  daysRemainingInMonth: number,
+  monthName: string
+): string[] {
+  if (!status.hasBudget) return [];
+  const { budget, totalExpenses, remaining, percentUsed, isOverBudget, currency } = status;
+  if (isOverBudget) {
+    return [
+      "💰 Monthly Budget:",
+      `  • 🚨 Exceeded by ${Math.abs(remaining).toFixed(2)} ${currency} (${totalExpenses.toFixed(2)} spent of ${budget.toFixed(2)})`,
+    ];
+  }
+  const dailyAllowance = Math.max(0, remaining / daysRemainingInMonth);
+  return [
+    "💰 Monthly Budget:",
+    `  • Spent: $${totalExpenses.toFixed(2)} of $${budget.toFixed(2)} (${percentUsed.toFixed(1)}%)`,
+    `  • Remaining: $${remaining.toFixed(2)} (~$${dailyAllowance.toFixed(2)}/day for ${daysRemainingInMonth} more day${
+      daysRemainingInMonth === 1 ? "" : "s"
+    } in ${monthName})`,
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Morning Brief: today's training + budget pacing
+// ---------------------------------------------------------------------------
+
 export interface MorningBriefData {
-  events: ScheduleEventItem[];
-  todosDueToday: TodoItem[];
-  overdueTodos: TodoItem[];
+  training: TrainingPreview | null;
   budgetStatus: MonthlyBudgetStatus;
   daysRemainingInMonth: number;
   monthName: string;
-  inboxTriage?: InboxTriageSummary;
 }
 
 export async function aggregateMorningBrief(): Promise<MorningBriefData> {
-  const { startIso, endIso, todayStr, daysRemainingInMonth, monthName } = getSingaporeDayBounds();
-
-  const [events, allTodos, budgetStatus, inboxTriage] = await Promise.all([
-    getUpcomingSchedule({
-      timeMin: startIso,
-      timeMax: endIso,
-      calendarName: "all",
-      maxResults: 20,
-    }).catch(() => [] as ScheduleEventItem[]),
-    listTodos({ status: "active" }).catch(() => [] as TodoItem[]),
-    getMonthlyBudgetStatus().catch(
-      () =>
-        ({
-          hasBudget: false,
-          budget: 0,
-          totalExpenses: 0,
-          remaining: 0,
-          percentUsed: 0,
-          isOverBudget: false,
-          currency: "SGD",
-        } as MonthlyBudgetStatus)
-    ),
-    triageUnreadInbox(3).catch(() => undefined),
+  const { daysRemainingInMonth, monthName } = getSingaporeMonthContext();
+  const [training, budgetStatus] = await Promise.all([
+    loadTrainingPreview(),
+    getMonthlyBudgetStatus().catch(() => NO_BUDGET),
   ]);
-
-  const todosDueToday: TodoItem[] = [];
-  const overdueTodos: TodoItem[] = [];
-
-  for (const todo of allTodos) {
-    if (!todo.dueDate) continue;
-    if (todo.dueDate === todayStr) {
-      todosDueToday.push(todo);
-    } else if (todo.dueDate < todayStr) {
-      overdueTodos.push(todo);
-    }
-  }
-
-  return {
-    events,
-    todosDueToday,
-    overdueTodos,
-    budgetStatus,
-    daysRemainingInMonth,
-    monthName,
-    inboxTriage,
-  };
+  return { training, budgetStatus, daysRemainingInMonth, monthName };
 }
 
 export function formatMorningBrief(data: MorningBriefData): string {
-  const lines: string[] = ["🌅 Good morning! Here's your day ahead:\n"];
+  const lines: string[] = ["🌅 Good morning! Here's your training and money for today:\n"];
 
-  // 1. Calendar Events
-  if (data.events.length === 0) {
-    lines.push("📅 Calendar: No events scheduled for today. Free day!");
-  } else {
-    lines.push(`📅 Today's Schedule (${data.events.length} event${data.events.length === 1 ? "" : "s"}):`);
-    for (const ev of data.events) {
-      const badge = ev.calendarName === "work" ? "💼" : "🏠";
-      const timeStr = formatEventTime(ev.start, ev.isAllDay);
-      lines.push(`  • ${badge} ${timeStr}: ${ev.title}`);
-    }
-  }
-  lines.push("");
-
-  // 2. Tasks
-  const taskCount = data.todosDueToday.length + data.overdueTodos.length;
-  if (taskCount === 0) {
-    lines.push("📝 Tasks: No tasks due today. You're all caught up!");
-  } else {
-    lines.push(`📝 Tasks to focus on:`);
-    for (const todo of data.overdueTodos) {
-      lines.push(`  • ⚠️ ${todo.task} (Overdue: due ${formatCalendarDate(todo.dueDate)})`);
-    }
-    for (const todo of data.todosDueToday) {
-      const pIcon = todo.priority === "high" ? "🔴 " : "";
-      lines.push(`  • ${pIcon}${todo.task} (Due today)`);
-    }
-  }
-  lines.push("");
-
-  // 3. Budget Status
-  if (data.budgetStatus.hasBudget) {
-    const { budget, totalExpenses, remaining, percentUsed, isOverBudget, currency } = data.budgetStatus;
-    const dailyAllowance = Math.max(0, remaining / data.daysRemainingInMonth);
-
-    lines.push("💰 Monthly Budget:");
-    if (isOverBudget) {
-      lines.push(
-        `  • 🚨 Exceeded by ${Math.abs(remaining).toFixed(2)} ${currency} (${totalExpenses.toFixed(2)} spent of ${budget.toFixed(2)})`
-      );
-    } else {
-      lines.push(
-        `  • Spent: $${totalExpenses.toFixed(2)} of $${budget.toFixed(2)} (${percentUsed.toFixed(1)}%)`
-      );
-      lines.push(
-        `  • Remaining: $${remaining.toFixed(2)} (~$${dailyAllowance.toFixed(2)}/day for ${data.daysRemainingInMonth} more day${
-          data.daysRemainingInMonth === 1 ? "" : "s"
-        } in ${data.monthName})`
-      );
-    }
-  }
-
-  // 4. Inbox
-  if (data.inboxTriage && data.inboxTriage.actionableCount > 0) {
+  const t = data.training;
+  if (!t) {
+    lines.push("🏋️ Training: couldn't read today's PH3 plan. Try /gym when you're ready.");
+  } else if (t.isRestDay) {
     lines.push(
-      "",
-      `📬 Inbox (${data.inboxTriage.actionableCount} actionable email${
-        data.inboxTriage.actionableCount === 1 ? "" : "s"
-      }):`
+      `🏋️ Training: Week ${t.week}, Day ${t.day} is a rest day${t.title ? ` (${t.title})` : ""}. Recover well.`
     );
-    for (const em of data.inboxTriage.emails.slice(0, 2)) {
-      lines.push(`  • ${em.fromName}: "${em.subject}"`);
+  } else {
+    lines.push(`🏋️ Training: Week ${t.week}, Day ${t.day}${t.title ? ` — ${t.title}` : ""}`);
+    for (const ex of t.exercises) {
+      lines.push(`  • ${ex.name} — ${ex.sets} set${ex.sets === 1 ? "" : "s"}`);
     }
-  } else if (data.inboxTriage && data.inboxTriage.totalUnread === 0) {
-    lines.push("", "📬 Inbox: Zero unread emails!");
+    lines.push("  Say /gym when you get there.");
+  }
+
+  const budget = budgetLines(data.budgetStatus, data.daysRemainingInMonth, data.monthName);
+  if (budget.length > 0) {
+    lines.push("", ...budget);
   }
 
   return lines.join("\n").trim();
 }
 
-export async function sendMorningBrief(chatId?: number, opts?: ProactiveSendOptions): Promise<string> {
+export async function sendMorningBrief(chatId?: number): Promise<string> {
   const targetChatId = chatId ?? Number(process.env.TELEGRAM_ALLOWED_USER_ID);
   if (!targetChatId) {
     throw new Error("No recipient chatId provided or TELEGRAM_ALLOWED_USER_ID configured.");
@@ -232,58 +159,34 @@ export async function sendMorningBrief(chatId?: number, opts?: ProactiveSendOpti
   const data = await aggregateMorningBrief();
   const text = formatMorningBrief(data);
   await sendTelegramMessage(targetChatId, text);
-  await pushIfProactive(opts, "Morning brief", text);
   return text;
 }
 
 // ---------------------------------------------------------------------------
-// Evening Recap
+// Evening Recap: today's spend + budget left
 // ---------------------------------------------------------------------------
 
 export interface EveningRecapData {
   financeSummary: FinanceSummary;
-  openTodos: TodoItem[];
-  tomorrowsFirstEvent?: ScheduleEventItem;
+  budgetStatus: MonthlyBudgetStatus;
+  daysRemainingInMonth: number;
+  monthName: string;
 }
 
 export async function aggregateEveningRecap(): Promise<EveningRecapData> {
-  const { startIso, endIso } = getSingaporeTomorrowBounds();
-
-  const [financeSummary, openTodos, tomorrowsEvents] = await Promise.all([
-    getFinanceSummary("today").catch(
-      () =>
-        ({
-          period: "today",
-          totalIncome: 0,
-          totalExpense: 0,
-          netSavings: 0,
-          currency: "SGD",
-          transactionCount: 0,
-          categories: [],
-        } as FinanceSummary)
-    ),
-    listTodos({ status: "active" }).catch(() => [] as TodoItem[]),
-    getUpcomingSchedule({
-      timeMin: startIso,
-      timeMax: endIso,
-      calendarName: "all",
-      maxResults: 1,
-    }).catch(() => [] as ScheduleEventItem[]),
+  const { daysRemainingInMonth, monthName } = getSingaporeMonthContext();
+  const [financeSummary, budgetStatus] = await Promise.all([
+    getFinanceSummary("today").catch(() => EMPTY_TODAY),
+    getMonthlyBudgetStatus().catch(() => NO_BUDGET),
   ]);
-
-  return {
-    financeSummary,
-    openTodos,
-    tomorrowsFirstEvent: tomorrowsEvents[0],
-  };
+  return { financeSummary, budgetStatus, daysRemainingInMonth, monthName };
 }
 
 export function formatEveningRecap(data: EveningRecapData): string {
-  const lines: string[] = ["🌙 Good evening! Here's your recap:\n"];
+  const lines: string[] = ["🌙 Good evening! Here's your money recap:\n"];
 
-  // 1. Finance summary for today
   const { totalExpense, transactionCount, categories, currency } = data.financeSummary;
-  lines.push("💰 Today's Spending:");
+  lines.push("💸 Today's Spending:");
   if (transactionCount === 0 || totalExpense === 0) {
     lines.push("  • No expenses logged today. Zero-spend day! 🎉");
   } else {
@@ -300,39 +203,16 @@ export function formatEveningRecap(data: EveningRecapData): string {
       lines.push(`  • Top: ${topCats}`);
     }
   }
-  lines.push("");
 
-  // 2. Open tasks
-  lines.push(`📝 Tasks Still Open (${data.openTodos.length}):`);
-  if (data.openTodos.length === 0) {
-    lines.push("  • All tasks completed! Great job today.");
-  } else {
-    const previewTodos = data.openTodos.slice(0, 5);
-    for (const todo of previewTodos) {
-      const pIcon = todo.priority === "high" ? "🔴 " : "";
-      lines.push(`  • ${pIcon}${todo.task}`);
-    }
-    if (data.openTodos.length > 5) {
-      lines.push(`  • ...and ${data.openTodos.length - 5} more`);
-    }
-  }
-  lines.push("");
-
-  // 3. Tomorrow's first event
-  lines.push("📅 Tomorrow's First Event:");
-  if (data.tomorrowsFirstEvent) {
-    const ev = data.tomorrowsFirstEvent;
-    const badge = ev.calendarName === "work" ? "💼" : "🏠";
-    const timeStr = formatEventTime(ev.start, ev.isAllDay);
-    lines.push(`  • ${badge} ${timeStr}: ${ev.title}`);
-  } else {
-    lines.push("  • Nothing scheduled yet for tomorrow morning.");
+  const budget = budgetLines(data.budgetStatus, data.daysRemainingInMonth, data.monthName);
+  if (budget.length > 0) {
+    lines.push("", ...budget);
   }
 
   return lines.join("\n").trim();
 }
 
-export async function sendEveningRecap(chatId?: number, opts?: ProactiveSendOptions): Promise<string> {
+export async function sendEveningRecap(chatId?: number): Promise<string> {
   const targetChatId = chatId ?? Number(process.env.TELEGRAM_ALLOWED_USER_ID);
   if (!targetChatId) {
     throw new Error("No recipient chatId provided or TELEGRAM_ALLOWED_USER_ID configured.");
@@ -340,9 +220,7 @@ export async function sendEveningRecap(chatId?: number, opts?: ProactiveSendOpti
 
   const data = await aggregateEveningRecap();
   const text = formatEveningRecap(data);
-
   await sendTelegramMessage(targetChatId, text);
-  await pushIfProactive(opts, "Evening recap", text);
   return text;
 }
 
@@ -470,7 +348,7 @@ export function formatWeeklyReport(data: WeeklyReportData): string {
   return lines.join("\n").trim();
 }
 
-export async function sendWeeklyReport(chatId?: number, opts?: ProactiveSendOptions): Promise<string> {
+export async function sendWeeklyReport(chatId?: number): Promise<string> {
   const targetChatId = chatId ?? Number(process.env.TELEGRAM_ALLOWED_USER_ID);
   if (!targetChatId) {
     throw new Error("No recipient chatId provided or TELEGRAM_ALLOWED_USER_ID configured.");
@@ -479,6 +357,5 @@ export async function sendWeeklyReport(chatId?: number, opts?: ProactiveSendOpti
   const data = await aggregateWeeklyReport();
   const text = formatWeeklyReport(data);
   await sendTelegramMessage(targetChatId, text);
-  await pushIfProactive(opts, "Weekly report", text);
   return text;
 }

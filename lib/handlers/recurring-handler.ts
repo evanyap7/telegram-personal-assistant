@@ -30,11 +30,10 @@ function describeCadence(schedule: {
 }
 
 function formatScheduleLine(schedule: RecurringSchedule): string {
-  const icon = schedule.type === "subscription" ? "💳" : "📝";
-  const amount =
-    schedule.type === "subscription" && schedule.amount
-      ? ` — $${schedule.amount.toFixed(2)} ${schedule.currency || "SGD"}`
-      : "";
+  const icon = "💳";
+  const amount = schedule.amount
+    ? ` — $${schedule.amount.toFixed(2)} ${schedule.currency || "SGD"}`
+    : "";
   const status = schedule.active ? `next ${schedule.nextRunDate}` : "⏸️ paused";
   return `${icon} *${schedule.title}*${amount}\n   🔁 ${describeCadence(schedule)} · ${status}`;
 }
@@ -45,7 +44,7 @@ export async function handleRecurringAddAction(params: {
 }): Promise<void> {
   const { chatId, intent } = params;
 
-  if (intent.type === "subscription" && !intent.amount) {
+  if (!intent.amount) {
     await sendTelegramMessage(
       chatId,
       "How much is this subscription? e.g. “Spotify $11.98 every month”."
@@ -62,9 +61,7 @@ export async function handleRecurringAddAction(params: {
         "",
         formatScheduleLine(schedule),
         "",
-        schedule.type === "subscription"
-          ? "I'll log this expense automatically on each run date."
-          : "I'll add this to your to-do list on each run date.",
+        "I'll log this expense automatically on each run date.",
       ].join("\n"),
       {
         inline_keyboard: [
@@ -73,7 +70,7 @@ export async function handleRecurringAddAction(params: {
               text: "⏸️ Pause",
               callback_data: `recurring_toggle:off:${schedule.id}`,
             },
-            { text: "🔁 All Recurring", callback_data: "menu:recurring" },
+            { text: "🔁 All Subscriptions", callback_data: "menu:recurring" },
           ],
         ],
       }
@@ -91,19 +88,18 @@ export async function buildRecurringListMessage(): Promise<{
   text: string;
   replyMarkup: InlineKeyboardMarkup;
 }> {
-  const schedules = await listRecurringSchedules();
+  const schedules = await listRecurringSchedules({ type: "subscription" });
 
   if (schedules.length === 0) {
     return {
       text: [
-        "🔁 *Recurring Schedules*",
+        "🔁 *Subscriptions*",
         "",
-        "You have no recurring subscriptions or tasks yet.",
+        "You have no recurring subscriptions yet.",
         "",
         "Try saying:",
         "• “Spotify $11.98 every month”",
-        "• “Remind me to pay rent on the 1st every month”",
-        "• `/recurring add monthly 1 Pay rent`",
+        "• `/recurring sub monthly 5 Spotify 11.98`",
       ].join("\n"),
       replyMarkup: { inline_keyboard: [] },
     };
@@ -117,7 +113,7 @@ export async function buildRecurringListMessage(): Promise<{
   ]);
 
   return {
-    text: ["🔁 *Recurring Schedules*", "", ...schedules.map(formatScheduleLine)].join(
+    text: ["🔁 *Subscriptions*", "", ...schedules.map(formatScheduleLine)].join(
       "\n\n"
     ),
     replyMarkup: { inline_keyboard: buttons },
@@ -163,12 +159,13 @@ export async function handleRecurringToggleCallback(params: {
 }
 
 const COMMAND_USAGE = [
-  "ℹ️ *Recurring usage*",
+  "ℹ️ *Subscription usage*",
   "",
-  "• `/recurring` — list schedules",
-  "• `/recurring add monthly 1 Pay rent` — task on the 1st of every month",
-  "• `/recurring add weekly mon Gym laundry` — task every Monday",
+  "• `/recurring` — list subscriptions",
   "• `/recurring sub monthly 5 Spotify 11.98` — subscription expense on the 5th",
+  "• `/recurring sub yearly 1 iCloud 47.88` — yearly subscription",
+  "",
+  "Recurring chores and reminders now live in Muse.",
 ].join("\n");
 
 function parseDayArg(
@@ -191,8 +188,8 @@ function parseDayArg(
 
 /**
  * /recurring                                   -> list
- * /recurring add <freq> [day] <task title>     -> recurring task
  * /recurring sub <freq> [day] <title> <amount> -> subscription expense
+ * Recurring chores moved to Muse, so "/recurring add ..." gets the usage text.
  */
 export async function handleRecurringCommand(params: {
   chatId: number;
@@ -209,7 +206,7 @@ export async function handleRecurringCommand(params: {
   const [sub, freqRaw, ...rest] = args;
   const frequency = (freqRaw || "").toLowerCase() as RecurringFrequency;
   if (
-    !["add", "sub"].includes(sub.toLowerCase()) ||
+    sub.toLowerCase() !== "sub" ||
     !["daily", "weekly", "monthly", "yearly"].includes(frequency)
   ) {
     await sendTelegramMessage(chatId, COMMAND_USAGE);
@@ -219,37 +216,18 @@ export async function handleRecurringCommand(params: {
   const day = parseDayArg(frequency, rest[0]);
   const remaining = day.consumed ? rest.slice(1) : rest;
 
-  if (sub.toLowerCase() === "sub") {
-    const amount = Number(remaining[remaining.length - 1]?.replace(/^\$/, ""));
-    const title = remaining.slice(0, -1).join(" ");
-    if (!title || !Number.isFinite(amount) || amount <= 0) {
-      await sendTelegramMessage(chatId, COMMAND_USAGE);
-      return;
-    }
-    await handleRecurringAddAction({
-      chatId,
-      intent: {
-        type: "subscription",
-        title,
-        amount,
-        frequency,
-        dayOfMonth: day.dayOfMonth,
-        dayOfWeek: day.dayOfWeek,
-      },
-    });
-    return;
-  }
-
-  const title = remaining.join(" ");
-  if (!title) {
+  const amount = Number(remaining[remaining.length - 1]?.replace(/^\$/, ""));
+  const title = remaining.slice(0, -1).join(" ");
+  if (!title || !Number.isFinite(amount) || amount <= 0) {
     await sendTelegramMessage(chatId, COMMAND_USAGE);
     return;
   }
   await handleRecurringAddAction({
     chatId,
     intent: {
-      type: "recurring_task",
+      type: "subscription",
       title,
+      amount,
       frequency,
       dayOfMonth: day.dayOfMonth,
       dayOfWeek: day.dayOfWeek,

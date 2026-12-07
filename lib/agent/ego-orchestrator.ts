@@ -20,12 +20,7 @@ import type { FormattedChatTurn } from "@/lib/chat-history";
 import type { FinanceTransaction } from "@/lib/finance";
 import { defaultRegistry, type IntentContext } from "@/lib/handlers/dispatcher";
 import { processAssistantImages } from "@/lib/handlers/media-handler";
-import {
-  consumePendingImage,
-  getLatestPendingImage,
-  type UserCalendarContext,
-} from "@/lib/pending-actions";
-import { answerWithSearch } from "@/lib/search";
+import { consumePendingImage, getLatestPendingImage } from "@/lib/pending-actions";
 import { sendTelegramMessage } from "@/lib/telegram";
 import { getSessionPlan, loadSession } from "@/lib/workout/workout-session";
 
@@ -37,7 +32,6 @@ export interface EgoRunInput {
   inputMode: InputMode;
   messageDate: Date;
   history: FormattedChatTurn[];
-  userCalendarContext: UserCalendarContext;
   targetTransaction: FinanceTransaction | null;
   repliedToText?: string;
   repliedPhotoFileIds?: string[];
@@ -70,7 +64,6 @@ export async function runEgo(input: EgoRunInput): Promise<{ completionStatus: st
     updateId,
     text,
     messageDateObj: input.messageDate,
-    userCalendarContext: input.userCalendarContext,
     targetTransaction: input.targetTransaction,
   };
   const priorHistory = dropCurrentTurn(input.history, text);
@@ -110,7 +103,6 @@ export async function runEgo(input: EgoRunInput): Promise<{ completionStatus: st
       const result = await defaultRegistry.dispatchIntent(intentContext, intent);
       return result.handled;
     },
-    search: async (query) => (await answerWithSearch(query)).answer,
     processPendingImage: async (instruction) => {
       let fileIds = input.repliedPhotoFileIds;
       if (!fileIds?.length) {
@@ -130,8 +122,6 @@ export async function runEgo(input: EgoRunInput): Promise<{ completionStatus: st
   const context: ConversationContext = {
     messageTime: input.messageDate,
     repliedMessageText: input.repliedToText,
-    activePendingCalendar: input.userCalendarContext.activePending?.payload,
-    recentCalendarEvent: input.userCalendarContext.recentConfirmed,
     recentTransaction: input.targetTransaction
       ? {
           transactionId: input.targetTransaction.transactionId,
