@@ -4,33 +4,25 @@ import type { Provider, WarningLevel } from "./mode";
 
 const CREDITS_SHEET = "AICredits";
 const USAGE_SHEET = "AIUsage";
-// AICredits rows: 2 = anthropic, 3 = perplexity. Columns: provider | startBalanceUsd | setAt | warnedLevel | alertedAt
-const ROW: Record<CreditProvider, number> = { anthropic: 2, perplexity: 3 };
+// AICredits row 2 = anthropic. Columns: provider | startBalanceUsd | setAt | warnedLevel | alertedAt
+// Row 3 held Perplexity before EGO dropped web search; it is no longer read or written.
+const ROW: Record<CreditProvider, number> = { anthropic: 2 };
 
 const CREDITS_VALUES = [
   ["provider", "startBalanceUsd", "setAt", "warnedLevel", "alertedAt"],
   ["anthropic", "", "", "0", ""],
-  ["perplexity", "", "", "0", ""],
-  ["", "", "", "", ""],
 ];
 
 /**
- * The first version of this sheet had a different row 2 (and a "meta" row). Returns the
- * rows to write for A1:E4, or null when nothing should change. Only an empty sheet or the
- * old layout is touched; anything else is left alone rather than wiped. The old Perplexity
- * row used the same columns, so its balance carries over.
+ * The first version of this sheet had a Gemini row 2. Returns the rows to write for A1:E2,
+ * or null when nothing should change. Only an empty sheet or the old layout is touched;
+ * anything else is left alone rather than wiped.
  */
 export function migrateCreditsRows(old: string[][]): string[][] | null {
   const a2 = old[0]?.[0];
   if (a2 === "anthropic") return null;
   if (a2 !== undefined && a2 !== "" && a2 !== "gemini") return null;
-  const keep = old[1]?.[0] === "perplexity" ? old[1] : [];
-  return [
-    CREDITS_VALUES[0],
-    CREDITS_VALUES[1],
-    ["perplexity", keep[1] ?? "", keep[2] ?? "", "0", ""],
-    CREDITS_VALUES[3],
-  ];
+  return [CREDITS_VALUES[0], CREDITS_VALUES[1]];
 }
 
 function spreadsheetId(): string {
@@ -55,20 +47,20 @@ async function ensureSheets(): Promise<void> {
     });
     await sheets.spreadsheets.values.update({
       spreadsheetId: id,
-      range: `${CREDITS_SHEET}!A1:E4`,
+      range: `${CREDITS_SHEET}!A1:E2`,
       valueInputOption: "RAW",
       requestBody: { values: CREDITS_VALUES },
     });
   } else {
     const head = await sheets.spreadsheets.values.get({
       spreadsheetId: id,
-      range: `${CREDITS_SHEET}!A2:E3`,
+      range: `${CREDITS_SHEET}!A2:E2`,
     });
     const migrated = migrateCreditsRows((head.data.values ?? []) as string[][]);
     if (migrated) {
       await sheets.spreadsheets.values.update({
         spreadsheetId: id,
-        range: `${CREDITS_SHEET}!A1:E4`,
+        range: `${CREDITS_SHEET}!A1:E2`,
         valueInputOption: "RAW",
         requestBody: { values: migrated },
       });
@@ -96,7 +88,7 @@ async function readCredits(): Promise<string[][]> {
   await ensureSheets();
   const res = await getSheetsClient().spreadsheets.values.get({
     spreadsheetId: spreadsheetId(),
-    range: `${CREDITS_SHEET}!A2:E3`,
+    range: `${CREDITS_SHEET}!A2:E2`,
   });
   return (res.data.values ?? []) as string[][];
 }
@@ -111,11 +103,9 @@ export function createSheetsLedgerStore(): LedgerStore {
     async readBalances() {
       const rows = await readCredits();
       const out: Partial<Record<CreditProvider, BalanceRow>> = {};
-      (["anthropic", "perplexity"] as const).forEach((provider, i) => {
-        const r = rows[i] ?? [];
-        const balance = parseFloat(r[1] ?? "");
-        if (Number.isFinite(balance) && r[2]) out[provider] = { startBalanceUsd: balance, setAt: r[2] };
-      });
+      const r = rows[0] ?? [];
+      const balance = parseFloat(r[1] ?? "");
+      if (Number.isFinite(balance) && r[2]) out.anthropic = { startBalanceUsd: balance, setAt: r[2] };
       return out;
     },
 
@@ -140,11 +130,11 @@ export function createSheetsLedgerStore(): LedgerStore {
 
     async readAlertState() {
       const rows = await readCredits();
-      const state = (i: number): AlertState => ({
-        warnedLevel: toLevel(rows[i]?.[3]),
-        alertedAt: rows[i]?.[4] || undefined,
-      });
-      return { anthropic: state(0), perplexity: state(1) };
+      const anthropic: AlertState = {
+        warnedLevel: toLevel(rows[0]?.[3]),
+        alertedAt: rows[0]?.[4] || undefined,
+      };
+      return { anthropic };
     },
 
     async setBalance(provider, usd, setAtIso) {

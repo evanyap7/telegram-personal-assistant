@@ -1,6 +1,5 @@
 import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
-import { perplexity } from "@ai-sdk/perplexity";
 import { generateText, type LanguageModel } from "ai";
 import { sendTelegramMessage } from "../telegram";
 import { createLedger, type Ledger } from "./ledger";
@@ -16,8 +15,6 @@ type ProviderOptions = NonNullable<GenerateTextParams["providerOptions"]>;
 
 /** Claude 5.5 models think by default, and thinking counts toward max tokens, so tiny limits cut answers off. */
 export const CLAUDE_MIN_OUTPUT_TOKENS = 4096;
-/** After Perplexity reports its credits depleted, search skips it for this long. */
-export const PERPLEXITY_COOLDOWN_MS = 30 * 60_000;
 const BOOKKEEPING_TIMEOUT_MS = 2000;
 
 export interface ModelHandle {
@@ -83,14 +80,9 @@ export interface RouterDeps {
   available(): Record<Provider, boolean>;
   makeModel(c: Candidate): LanguageModel;
   generate: typeof generateText;
-  /** Milliseconds clock for the Perplexity breaker; defaults to Date.now. */
-  now?: () => number;
 }
 
 export function createRouter(deps: RouterDeps) {
-  const clock = deps.now ?? (() => Date.now());
-  let perplexityDownUntil = 0;
-
   async function recordModelUsage(
     handle: ModelHandle,
     usage: { inputTokens?: number; outputTokens?: number } | undefined
@@ -136,8 +128,8 @@ export function createRouter(deps: RouterDeps) {
 
   /**
    * Runs `attempt` on each candidate model for the role until one succeeds. A "credits
-   * depleted" error alerts the user (Claude, Perplexity) and skips that provider's remaining
-   * models; Perplexity also opens a 30-minute breaker. `canRetry` lets callers forbid a retry
+   * depleted" error from Claude alerts the user and skips the remaining Claude tiers.
+   * `canRetry` lets callers forbid a retry
    * once side effects happened (agents that already ran a tool).
    */
   async function withModelFallback<T>(
@@ -145,7 +137,7 @@ export function createRouter(deps: RouterDeps) {
     attempt: (handle: ModelHandle) => Promise<T>,
     opts: { canRetry?: () => boolean } = {}
   ): Promise<{ result: T; handle: ModelHandle }> {
-    const candidates = candidatesFor(role, deps.available(), clock() < perplexityDownUntil);
+    const candidates = candidatesFor(role, deps.available());
     if (candidates.length === 0) throw new NoModelAvailableError(role);
 
     const skipped = new Set<Provider>();
@@ -165,10 +157,7 @@ export function createRouter(deps: RouterDeps) {
         lastError = error;
         if (classifyError(error) === "depleted") {
           skipped.add(candidate.provider);
-          if (candidate.provider === "perplexity") {
-            perplexityDownUntil = clock() + PERPLEXITY_COOLDOWN_MS;
-            await deps.ledger.alertDepleted("perplexity").catch(() => {});
-          } else if (candidate.provider === "anthropic") {
+          if (candidate.provider === "anthropic") {
             await deps.ledger.alertDepleted("anthropic").catch(() => {});
           }
           // Gemini (voice only) has no balance tracking, so it is just skipped.
@@ -196,8 +185,6 @@ export function createRouter(deps: RouterDeps) {
 
 function makeModel(c: Candidate): LanguageModel {
   switch (c.provider) {
-    case "perplexity":
-      return perplexity(c.modelId);
     case "gemini":
       return google(c.modelId);
     case "anthropic":
@@ -222,7 +209,6 @@ const defaultRouter = createRouter({
   ledger: aiLedger,
   available: () => ({
     anthropic: Boolean(process.env.ANTHROPIC_API_KEY),
-    perplexity: Boolean(process.env.PERPLEXITY_API_KEY),
     gemini: Boolean(process.env.GOOGLE_GENERATIVE_AI_API_KEY),
   }),
   makeModel,

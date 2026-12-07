@@ -1,5 +1,5 @@
-export type Provider = "anthropic" | "perplexity" | "gemini";
-export type Role = "classifier" | "parse" | "agent" | "vision" | "search" | "audio";
+export type Provider = "anthropic" | "gemini";
+export type Role = "classifier" | "parse" | "agent" | "vision" | "audio";
 export type ErrorKind = "depleted" | "transient" | "other";
 
 export interface BalanceStatus {
@@ -106,7 +106,6 @@ export function claudeChain(role: Role): Candidate[] {
       return [claude(HAIKU), claude(SONNET), claude(OPUS)];
     case "agent":
     case "vision":
-    case "search":
       return [claude(SONNET), claude(OPUS)];
     case "audio":
       return [];
@@ -114,22 +113,12 @@ export function claudeChain(role: Role): Candidate[] {
 }
 
 /**
- * Ordered models to try for a role: Claude's tier chain, with Perplexity Sonar first for
- * search unless its breaker is open or its key is missing. Audio is the one job Claude
+ * Ordered models to try for a role: Claude's tier chain. Audio is the one job Claude
  * cannot do, so it uses Gemini and never falls to Claude.
  */
-export function candidatesFor(
-  role: Role,
-  available: Record<Provider, boolean>,
-  perplexityDown: boolean
-): Candidate[] {
+export function candidatesFor(role: Role, available: Record<Provider, boolean>): Candidate[] {
   if (role === "audio") {
     return available.gemini ? [{ provider: "gemini", modelId: "gemini-3.6-flash" }] : [];
   }
-  const claudeCandidates = available.anthropic ? claudeChain(role) : [];
-  const web: Candidate[] =
-    role === "search" && available.perplexity && !perplexityDown
-      ? [{ provider: "perplexity", modelId: "sonar" }]
-      : [];
-  return [...web, ...claudeCandidates];
+  return available.anthropic ? claudeChain(role) : [];
 }

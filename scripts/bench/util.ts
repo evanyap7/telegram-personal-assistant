@@ -81,7 +81,7 @@ export function printStats(label: string, stats: LatencyStats): void {
 
 /**
  * Published per-1M-token pricing, checked 2026-10-17 against the Claude API model
- * table and (for Sonar) Perplexity's pricing page. Re-verify before quoting these
+ * table. Re-verify before quoting these
  * publicly, these prices change.
  */
 export const PRICING_PER_MILLION_TOKENS_USD: Record<
@@ -91,11 +91,6 @@ export const PRICING_PER_MILLION_TOKENS_USD: Record<
   "claude-haiku-5-5": { input: 0.1, output: 0.5, note: "Prompts up to 100K tokens" },
   "claude-sonnet-5-5": { input: 2.0, output: 10.0, note: "" },
   "claude-opus-5-5": { input: 4.0, output: 20.0, note: "" },
-  sonar: {
-    input: 1.0,
-    output: 1.0,
-    note: "Excludes Perplexity's $5-12 per 1,000-request search-context fee",
-  },
 };
 
 export function estimateCostUsd(
