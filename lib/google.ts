@@ -20,7 +20,6 @@ let cachedGmailAuth:
   | InstanceType<typeof google.auth.JWT>
   | InstanceType<typeof google.auth.OAuth2>
   | null = null;
-let cachedCalendarClient: ReturnType<typeof google.calendar> | null = null;
 let cachedSheetsClient: ReturnType<typeof google.sheets> | null = null;
 let cachedGmailClient: ReturnType<typeof google.gmail> | null = null;
 
@@ -39,10 +38,7 @@ function getAuth() {
   cachedAuth = new google.auth.JWT({
     email: clientEmail,
     key: privateKey,
-    scopes: [
-      "https://www.googleapis.com/auth/calendar",
-      "https://www.googleapis.com/auth/spreadsheets",
-    ],
+    scopes: ["https://www.googleapis.com/auth/spreadsheets"],
   });
 
   return cachedAuth;
@@ -74,10 +70,8 @@ function getGmailAuth() {
       email: clientEmail,
       key: privateKey,
       subject: gmailUser,
-      scopes: [
-        "https://www.googleapis.com/auth/gmail.compose",
-        "https://www.googleapis.com/auth/gmail.readonly",
-      ],
+      // Read-only: EGO reads payment emails for transaction sync and never sends mail.
+      scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
     });
     return cachedGmailAuth;
   }
@@ -85,16 +79,6 @@ function getGmailAuth() {
   throw new Error(
     "Gmail credentials missing. Please set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REFRESH_TOKEN in .env.local (or run npm run get-gmail-token)."
   );
-}
-
-export function getCalendarClient() {
-  if (!cachedCalendarClient) {
-    cachedCalendarClient = google.calendar({
-      version: "v3",
-      auth: getAuth(),
-    });
-  }
-  return cachedCalendarClient;
 }
 
 export function getSheetsClient() {

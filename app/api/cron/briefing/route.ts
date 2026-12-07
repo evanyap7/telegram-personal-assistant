@@ -45,11 +45,11 @@ export async function GET(req: NextRequest) {
   try {
     let resultText = "";
     if (type === "morning") {
-      resultText = await sendMorningBrief(undefined, { push: true });
+      resultText = await sendMorningBrief();
     } else if (type === "evening") {
-      resultText = await sendEveningRecap(undefined, { push: true });
+      resultText = await sendEveningRecap();
     } else if (type === "weekly") {
-      resultText = await sendWeeklyReport(undefined, { push: true });
+      resultText = await sendWeeklyReport();
     } else {
       return NextResponse.json(
         { ok: false, error: `Invalid briefing type: ${type}` },

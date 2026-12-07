@@ -6,13 +6,6 @@ import {
   addTransactionsBatch,
   markUpdateCompleted,
 } from "../finance";
-import { createCalendarEvent } from "../calendar";
-import {
-  applyEventTag,
-  createEventsSequentially,
-  isRateLimitError,
-} from "../calendar-batch";
-import { formatCalendarDate, formatSingaporeDateTime } from "./calendar-handler";
 import {
   addRecurringSchedule,
   computeNextRunDate,
@@ -245,78 +238,6 @@ export async function processAssistantImages(input: {
 
     await sendTelegramMessage(chatId, lines.join("\n"), buildUndoInlineKeyboard(undoToken));
     await markUpdateCompleted(updateId, "image_subscriptions_added");
-    return true;
-  }
-
-  // Autonomous Calendar from Image
-  if (imageIntent.action === "calendar_from_image") {
-    const taggedEvents = imageIntent.events.map((ev) => ({
-      ...ev,
-      title: applyEventTag(ev.title, imageIntent.tag),
-    }));
-
-    // Sequential with retry: a 19-event schedule fired in parallel trips Google's rate limit.
-    const batch = await createEventsSequentially(taggedEvents, (ev) =>
-      createCalendarEvent({
-        calendarName: imageIntent.calendarName,
-        ...ev,
-      })
-    );
-    const createdEvents = batch.created;
-    const failureReason =
-      batch.failure && isRateLimitError(batch.failure.error)
-        ? "Google Calendar rate limit"
-        : "a Google Calendar error";
-
-    if (createdEvents.length === 0) {
-      await sendTelegramMessage(
-        chatId,
-        `⚠️ I couldn't add any events because of ${failureReason}. Please try again in a minute.`
-      );
-      await markUpdateCompleted(updateId, "image_calendar_failed");
-      return true;
-    }
-
-    const eventIds = createdEvents.map((e) => e.id).filter(Boolean);
-
-    const undoToken = await registerUndoAction(userId, {
-      type: "calendar_batch_created",
-      description: `${createdEvents.length} events from image`,
-      data: {
-        calendarName: imageIntent.calendarName,
-        eventIds: JSON.stringify(eventIds),
-      },
-    });
-
-    const badge = imageIntent.calendarName === "work" ? "💼 Work" : "🏠 Personal";
-    const eventPreviews = taggedEvents.slice(0, createdEvents.length).map((ev, idx) => {
-      const timing = ev.allDay
-        ? `${formatCalendarDate(ev.date || "")} (All day)`
-        : `${formatSingaporeDateTime(ev.start || "")} – ${formatSingaporeDateTime(ev.end || "")}`;
-      const loc = ev.location ? `\n   📍 ${ev.location}` : "";
-      return `${idx + 1}. ${ev.title}\n   📅 ${timing}${loc}`;
-    });
-
-    const lines = [
-      `📅 *Created ${createdEvents.length} events in ${badge} Calendar:*`,
-      "",
-      eventPreviews.join("\n\n"),
-    ];
-    if (batch.failure) {
-      const notAdded = [batch.failure.item, ...batch.skipped].map((ev) => `• ${ev.title}`);
-      lines.push(
-        "",
-        `⚠️ Stopped after ${createdEvents.length} of ${taggedEvents.length} because of ${failureReason}. Not added:`,
-        notAdded.join("\n")
-      );
-    }
-
-    await sendTelegramMessage(chatId, lines.join("\n"), buildUndoInlineKeyboard(undoToken));
-
-    await markUpdateCompleted(
-      updateId,
-      batch.failure ? "image_calendar_partial" : "image_calendar_logged"
-    );
     return true;
   }
 

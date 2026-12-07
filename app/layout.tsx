@@ -25,7 +25,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "EGO — Everything Gets Optimized",
   description:
-    "EGO (Everything Gets Optimized) is a private, serverless Telegram assistant: one orchestrator agent for natural-language finance tracking, Google Calendar, to-dos, workouts, receipt OCR and voice instructions.",
+    "EGO (Everything Gets Optimized) is a private, serverless Telegram money and training coach: one orchestrator agent for natural-language finance tracking, bill splits, subscriptions, a guided 90-day lifting program, receipt OCR and voice instructions.",
 };
 
 export default function RootLayout({

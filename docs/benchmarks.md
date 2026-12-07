@@ -1,5 +1,12 @@
 # Benchmarks
 
+> **2026-12-07: EGO was trimmed to finance and coaching** (calendar, to-dos, email,
+> notes and web search moved to Muse). The routing eval set changed with it (now 33
+> cases, including "hand this to Muse" no-tool cases), and the intent classifier,
+> `bench:intent`, `bench:cost` and the `/ego` app were removed. The figures below
+> were measured on the **old** EGO. Re-run `npm run eval:ego` before quoting a
+> routing-accuracy number for the current version.
+
 Re-run on **2026-11-03** at commit `5352d1c`, against the live model APIs.
 These are the only figures the README, CV and portfolio quote. Re-run before
 quoting any of them again, because model latency and prices change.
@@ -7,8 +14,8 @@ quoting any of them again, because model latency and prices change.
 | Script | What it measures | Fixture |
 | --- | --- | --- |
 | `npm run eval:ego` | Whether the EGO orchestrator picks the right tool(s) | 39 messages (text, voice-style, multi-action and no-tool cases) in `scripts/eval-ego.ts` |
-| `npm run bench:intent` | Latency of the intent classifier (`parseAssistantIntent`) | 21 messages × 3 runs = 63 calls |
-| `npm run bench:cost` | Latency and cost of one classification call on each model | 21 messages per model |
+| `npm run bench:intent` (removed 2026-12-07) | Latency of the old intent classifier (`parseAssistantIntent`) | 21 messages × 3 runs = 63 calls |
+| `npm run bench:cost` (removed 2026-12-07) | Latency and cost of one classification call on each model | 21 messages per model |
 | `npm run bench:parallel` | Receipt sync: sequential `await` vs `Promise.allSettled` | 6 receipt emails, run 3 times |
 
 Models: `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, Perplexity
@@ -61,7 +68,7 @@ cheaper than Opus and 84.5% cheaper than Sonar.
 Mean reduction **about 74%** (6 receipts, 3 runs). Only run 1's timings were
 kept. With 6 receipts each run is noisy, so quote the mean, not one run.
 
-## Spoken replies: Gemini text-to-speech (Task 11 spike)
+## Spoken replies: Gemini text-to-speech (Task 11 spike, `/ego` app removed 2026-12-07)
 
 Measured on **2026-11-13**, live `gemini-3.8-flash-tts` (voice Kore) via
 `streamGenerateContent`, one generic 20-word sentence, 10 sequential calls.

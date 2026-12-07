@@ -35,7 +35,6 @@ import {
   type RouterDeps,
 } from "../lib/ai/router";
 import { migrateCreditsRows } from "../lib/ai/sheets-store";
-import { NO_WEB_FOOTER, searchSystemPrompt } from "../lib/search";
 
 const sections: Array<{ name: string; run: () => void | Promise<void> }> = [];
 function section(name: string, run: () => void | Promise<void>) {
@@ -626,12 +625,6 @@ section("/credits parsing: Claude and Perplexity only", () => {
   ]) {
     assert.deepEqual(parseCreditsCommand(bad), { kind: "usage_error", message: CREDITS_USAGE }, bad);
   }
-});
-
-section("search prompts: Perplexity answers with the web, Claude says it cannot browse", () => {
-  assert.match(searchSystemPrompt("perplexity"), /3-4 sentences/);
-  assert.match(searchSystemPrompt("anthropic"), /cannot browse/i);
-  assert.match(NO_WEB_FOOTER, /no live web data/i);
 });
 
 function sourceFiles(dir: string): string[] {

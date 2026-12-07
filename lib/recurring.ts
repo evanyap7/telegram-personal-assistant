@@ -1,10 +1,13 @@
 import { getSheetsClient } from "./google";
 import { addTransaction } from "./finance";
-import { addTodo } from "./todos";
 import { sendTelegramMessage } from "./telegram";
 
 const RECURRING_SHEET = "RecurringSchedules";
 
+/**
+ * "recurring_task" rows may still exist in the sheet from before chores moved to Muse.
+ * They are read but never run or listed: EGO only processes subscriptions.
+ */
 export type RecurringType = "subscription" | "recurring_task";
 export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";
 
@@ -26,7 +29,7 @@ export interface RecurringSchedule {
 }
 
 export interface AddRecurringInput {
-  type: RecurringType;
+  type: "subscription";
   title: string;
   amount?: number;
   currency?: string;
@@ -344,7 +347,6 @@ export async function deleteRecurringSchedules(ids: string[]): Promise<number> {
 export interface ProcessRecurringResult {
   processedCount: number;
   subscriptionsLogged: number;
-  tasksCreated: number;
   items: Array<{
     id: string;
     title: string;
@@ -354,7 +356,7 @@ export interface ProcessRecurringResult {
 }
 
 export async function processDueRecurringSchedules(): Promise<ProcessRecurringResult> {
-  const activeSchedules = await listRecurringSchedules({ activeOnly: true });
+  const activeSchedules = await listRecurringSchedules({ type: "subscription", activeOnly: true });
   const sgToday = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Singapore",
     year: "numeric",
@@ -366,7 +368,6 @@ export async function processDueRecurringSchedules(): Promise<ProcessRecurringRe
   const result: ProcessRecurringResult = {
     processedCount: 0,
     subscriptionsLogged: 0,
-    tasksCreated: 0,
     items: [],
   };
 
@@ -390,22 +391,6 @@ export async function processDueRecurringSchedules(): Promise<ProcessRecurringRe
           await sendTelegramMessage(
             allowedUserId,
             `🔄 *Recurring Subscription Logged*\n\n• ${schedule.title}: $${schedule.amount.toFixed(2)} ${schedule.currency || "SGD"}\n• Category: ${schedule.category || "Subscriptions"}`
-          ).catch(() => {});
-        }
-      } else if (schedule.type === "recurring_task") {
-        await addTodo({
-          task: schedule.title,
-          dueDate: sgToday,
-          priority: "medium",
-          chatId: allowedUserId || undefined,
-        });
-
-        result.tasksCreated++;
-
-        if (allowedUserId) {
-          await sendTelegramMessage(
-            allowedUserId,
-            `🔄 *Recurring Task Created*\n\n• ${schedule.title}\n📅 Due: ${sgToday}`
           ).catch(() => {});
         }
       }

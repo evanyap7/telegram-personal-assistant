@@ -16,9 +16,6 @@ const STATIC_VOCABULARY = [
   "incline Smith",
   "T-bar row",
   "lat pulldown",
-  "personal calendar",
-  "work calendar",
-  "to-do list",
 ];
 
 export function buildTranscriptionSystemPrompt(contactNames: string[]): string {

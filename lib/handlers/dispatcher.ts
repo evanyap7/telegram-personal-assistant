@@ -5,7 +5,6 @@ import {
   searchActiveTransactions,
   updateTransaction,
 } from "../finance";
-import { moveCalendarEvent, renameCalendarEvent } from "../calendar";
 import {
   handleFinanceAddAction,
   handleFinanceSummaryAction,
@@ -13,35 +12,10 @@ import {
   handleFinanceQueryAction,
 } from "./finance-handler";
 import {
-  formatCalendarDate,
-  formatSingaporeDateTime,
-  handleCalendarViewAction,
-  handleCalendarAddAction,
-  handleCalendarBatchAddAction,
-  handleCalendarDeleteSearchAction,
-  handleCalendarRescheduleAction,
-  handleCalendarRescheduleCallback,
-  handleCalendarFreeSlotsAction,
-} from "./calendar-handler";
-import {
-  handleTodoAddAction,
-  handleTodoViewAction,
-  handleTodoCompleteAction,
-  handleTodoDeleteSearchAction,
-} from "./todo-handler";
-import {
-  handleEmailDraftAction,
-  handleEmailSendCallback,
-} from "./draft-handler";
-import {
   handleSplitBillAction,
   handleIOUSummaryAction,
   handleIOUSettleCallback,
 } from "./split-handler";
-import {
-  handleMemorySaveAction,
-  handleMemoryRecallAction,
-} from "./memory-handler";
 import {
   handleRecurringAddAction,
   handleRecurringViewAction,
@@ -55,7 +29,6 @@ import {
 } from "../workout/workout-handler";
 import { handleStrictSetShortcut, startPH3Workout } from "../workout/workout-session";
 import { executeUndo, executeLatestUndo } from "../undo";
-import { triageUnreadInbox } from "../inbox-triage";
 import { syncPayLahTransactions } from "../paylah-sync";
 import { aiLedger } from "../ai/router";
 import { sendMorningBrief, sendEveningRecap } from "../proactive";
@@ -65,15 +38,12 @@ import {
   sendTelegramMessage,
 } from "../telegram";
 
-import type { UserCalendarContext } from "../pending-actions";
-
 export interface IntentContext {
   chatId: number;
   userId: number;
   updateId: number;
   text: string;
   messageDateObj: Date;
-  userCalendarContext: UserCalendarContext;
   targetTransaction?: FinanceTransaction | null;
 }
 
@@ -166,15 +136,6 @@ defaultRegistry
     });
     return { completionStatus: "finance_add_natural_language" };
   })
-  .registerIntent("calendar_view", async (ctx, intent) => {
-    await handleCalendarViewAction({
-      chatId: ctx.chatId,
-      calendarName: intent.calendarName,
-      timeframe: intent.timeframe,
-      text: ctx.text,
-    });
-    return { completionStatus: "calendar_view" };
-  })
   .registerIntent("finance_summary", async (ctx, intent) => {
     await handleFinanceSummaryAction({
       chatId: ctx.chatId,
@@ -188,24 +149,6 @@ defaultRegistry
       intent,
     });
     return { completionStatus: "finance_query" };
-  })
-  .registerIntent("calendar_add", async (ctx, intent) => {
-    await handleCalendarAddAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      intent,
-      hasActivePending: Boolean(ctx.userCalendarContext.activePending),
-    });
-    return { completionStatus: "calendar_add_pending" };
-  })
-  .registerIntent("calendar_batch_add", async (ctx, intent) => {
-    await handleCalendarBatchAddAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      intent,
-      hasActivePending: Boolean(ctx.userCalendarContext.activePending),
-    });
-    return { completionStatus: "calendar_batch_pending" };
   })
   .registerIntent("finance_delete_search", async (ctx, intent) => {
     const resolvedTxnId =
@@ -230,89 +173,6 @@ defaultRegistry
 
     return { completionStatus };
   })
-  .registerIntent("calendar_delete_search", async (ctx, intent) => {
-    const found = await handleCalendarDeleteSearchAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      intent,
-    });
-    return {
-      completionStatus: found
-        ? "calendar_delete_search_found"
-        : "calendar_delete_search_empty",
-    };
-  })
-  .registerIntent("calendar_reschedule", async (ctx, intent) => {
-    await handleCalendarRescheduleAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      intent,
-    });
-    return { completionStatus: "calendar_reschedule_prompt" };
-  })
-  .registerIntent("calendar_free_slots", async (ctx, intent) => {
-    await handleCalendarFreeSlotsAction({
-      chatId: ctx.chatId,
-      intent,
-    });
-    return { completionStatus: "calendar_free_slots" };
-  })
-  .registerIntent("todo_add", async (ctx, intent) => {
-    await handleTodoAddAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      task: intent.task,
-      tasks: intent.tasks,
-      dueDate: intent.dueDate,
-      priority: intent.priority,
-      remindIntervalMinutes: intent.remindIntervalMinutes,
-    });
-    return { completionStatus: "todo_add_natural_language" };
-  })
-  .registerIntent("todo_view", async (ctx, intent) => {
-    await handleTodoViewAction({
-      chatId: ctx.chatId,
-      timeframe: intent.timeframe,
-    });
-    return { completionStatus: "todo_view_natural_language" };
-  })
-  .registerIntent("todo_complete", async (ctx, intent) => {
-    await handleTodoCompleteAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      query: intent.query,
-    });
-    return { completionStatus: "todo_complete_natural_language" };
-  })
-  .registerIntent("todo_delete_search", async (ctx, intent) => {
-    const status = await handleTodoDeleteSearchAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      query: intent.query,
-    });
-    return {
-      completionStatus:
-        status === "empty"
-          ? "todo_delete_search_empty"
-          : status === "prompt"
-          ? "todo_delete_prompt"
-          : "todo_delete_selection_prompt",
-    };
-  })
-  .registerIntent("email_draft", async (ctx, intent) => {
-    await handleEmailDraftAction({
-      chatId: ctx.chatId,
-      userId: ctx.userId,
-      intent: {
-        to: intent.to,
-        subject: intent.subject,
-        body: intent.body,
-        cc: intent.cc,
-        bcc: intent.bcc,
-      },
-    });
-    return { completionStatus: "email_draft_prompt" };
-  })
   .registerIntent("split_bill", async (ctx, intent) => {
     await handleSplitBillAction({
       chatId: ctx.chatId,
@@ -326,20 +186,6 @@ defaultRegistry
       person: intent.person,
     });
     return { completionStatus: "iou_summary" };
-  })
-  .registerIntent("memory_save", async (ctx, intent) => {
-    await handleMemorySaveAction({
-      chatId: ctx.chatId,
-      intent,
-    });
-    return { completionStatus: "memory_save" };
-  })
-  .registerIntent("memory_recall", async (ctx, intent) => {
-    await handleMemoryRecallAction({
-      chatId: ctx.chatId,
-      intent,
-    });
-    return { completionStatus: "memory_recall" };
   })
   .registerIntent("recurring_add", async (ctx, intent) => {
     await handleRecurringAddAction({
@@ -431,74 +277,6 @@ defaultRegistry
     );
     return { completionStatus: "finance_modify_success" };
   })
-  .registerIntent("calendar_move", async (ctx, intent) => {
-    try {
-      const moveRes = await moveCalendarEvent({
-        fromCalendar: intent.fromCalendar,
-        toCalendar: intent.toCalendar,
-        title: intent.title,
-        eventId: intent.eventId,
-        allDay: intent.allDay,
-        start: intent.start,
-        end: intent.end,
-        date: intent.date,
-      });
-
-      const fromBadge = intent.fromCalendar === "work" ? "💼 Work" : "🏠 Personal";
-      const toBadge = intent.toCalendar === "work" ? "💼 Work" : "🏠 Personal";
-      const timingLine = moveRes.allDay
-        ? `Date: ${formatCalendarDate(moveRes.start)} (All day)`
-        : `Start: ${formatSingaporeDateTime(moveRes.start)}\nEnd: ${formatSingaporeDateTime(moveRes.end ?? "")}`;
-
-      await sendTelegramMessage(
-        ctx.chatId,
-        [
-          `✅ Moved event from ${fromBadge} to ${toBadge}!`,
-          "",
-          `Title: ${moveRes.title}`,
-          timingLine,
-          moveRes.htmlLink ? `Link: ${moveRes.htmlLink}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n")
-      );
-      return { completionStatus: "calendar_move" };
-    } catch (moveError) {
-      await sendTelegramMessage(
-        ctx.chatId,
-        `Sorry, I couldn't move "${intent.title}" to ${intent.toCalendar}: ${
-          moveError instanceof Error ? moveError.message : "Unknown error"
-        }`
-      );
-      return { completionStatus: "calendar_move_failed" };
-    }
-  })
-  .registerIntent("calendar_rename", async (ctx, intent) => {
-    try {
-      const renameRes = await renameCalendarEvent({
-        calendarName: intent.calendarName,
-        title: intent.title,
-        newTitle: intent.newTitle,
-        eventId: intent.eventId,
-      });
-
-      await sendTelegramMessage(
-        ctx.chatId,
-        `✅ Renamed event to "${renameRes.title}"${
-          renameRes.htmlLink ? `\nLink: ${renameRes.htmlLink}` : ""
-        }`
-      );
-      return { completionStatus: "calendar_rename" };
-    } catch (renameError) {
-      await sendTelegramMessage(
-        ctx.chatId,
-        `Sorry, I couldn't rename "${intent.title}": ${
-          renameError instanceof Error ? renameError.message : "Unknown error"
-        }`
-      );
-      return { completionStatus: "calendar_rename_failed" };
-    }
-  })
   .registerIntent("budget_set", async (ctx, intent) => {
     await handleBudgetSetAction({
       chatId: ctx.chatId,
@@ -533,20 +311,6 @@ defaultRegistry
     const res = await executeLatestUndo(ctx.userId);
     await sendTelegramMessage(ctx.chatId, res.message);
     return { completionStatus: "undo_conversational" };
-  })
-  .registerIntent("inbox_triage", async (ctx, intent) => {
-    try {
-      const triage = await triageUnreadInbox(intent.limit ?? 5);
-      await sendTelegramMessage(ctx.chatId, triage.formattedSummary);
-      return { completionStatus: "inbox_triage" };
-    } catch (error) {
-      console.error("inbox_triage failed:", error);
-      await sendTelegramMessage(
-        ctx.chatId,
-        "⚠️ Could not check Gmail inbox. Ensure Gmail credentials are authorized."
-      );
-      return { completionStatus: "inbox_triage_failed" };
-    }
   })
   .registerIntent("sync_transactions", async (ctx) => {
     await sendTelegramMessage(ctx.chatId, "🔄 Syncing transactions from Gmail...");
@@ -590,24 +354,6 @@ defaultRegistry
     });
     return true;
   })
-  .registerCallback("cal_resched_yes", (ctx) =>
-    handleCalendarRescheduleCallback({
-      callbackId: ctx.callbackId,
-      callbackData: ctx.callbackData,
-      userId: ctx.userId,
-      chatId: ctx.chatId,
-      messageId: ctx.messageId,
-    })
-  )
-  .registerCallback("cal_resched_no", (ctx) =>
-    handleCalendarRescheduleCallback({
-      callbackId: ctx.callbackId,
-      callbackData: ctx.callbackData,
-      userId: ctx.userId,
-      chatId: ctx.chatId,
-      messageId: ctx.messageId,
-    })
-  )
   .registerCallback("recurring_toggle", (ctx) =>
     handleRecurringToggleCallback({
       callbackId: ctx.callbackId,
@@ -621,14 +367,6 @@ defaultRegistry
       callbackId: ctx.callbackId,
       callbackData: ctx.callbackData,
       chatId: ctx.chatId,
-    });
-  })
-  .registerCallback("email_send", async (ctx) => {
-    return await handleEmailSendCallback({
-      callbackId: ctx.callbackId,
-      callbackData: ctx.callbackData,
-      chatId: ctx.chatId,
-      messageId: ctx.messageId,
     });
   })
   .registerCallback("undo", async (ctx) => {

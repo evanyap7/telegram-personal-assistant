@@ -4,30 +4,6 @@
  * representative traffic rather than best-case or worst-case inputs.
  */
 
-export const INTENT_TEST_MESSAGES: string[] = [
-  "spent $6.20 for lunch",
-  "spent 23.50 SGD on groceries",
-  "earned $100 from freelance work",
-  "Add gym tomorrow",
-  "Schedule floorball tomorrow from 8 pm to 9:30 pm",
-  "Add a project meeting next Friday from 2 pm to 3 pm in work",
-  "What's on my calendar today?",
-  "how much did I spend this month?",
-  "delete my coffee expense",
-  "Add buy groceries to my to-do list",
-  "Remind me to call John today",
-  "I'm done with buy groceries",
-  "Draft an email to alex@example.com about project update",
-  "delete gym tomorrow from personal",
-  "split $60 bill with Alice and Bob",
-  "who owes me money?",
-  "when am I free tomorrow?",
-  "move my gym session to 5pm tomorrow",
-  "remember that Alice's birthday is June 15",
-  "what is Alice's birthday?",
-  "how much did I spend on Grab this month?",
-];
-
 export const RECEIPT_EMAIL_FIXTURES: Array<{ subject: string; body: string }> = [
   {
     subject: "Your Shopee order has been confirmed",
@@ -54,10 +30,3 @@ export const RECEIPT_EMAIL_FIXTURES: Array<{ subject: string; body: string }> = 
     body: "Your order from Wingstop (2x Chicken Combo) totalling S$24.80 was successfully charged to your saved card.",
   },
 ];
-
-export const MODEL_IDS = [
-  "claude-haiku-5-5",
-  "claude-sonnet-5-5",
-  "claude-opus-5-5",
-  "sonar",
-] as const;

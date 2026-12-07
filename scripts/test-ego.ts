@@ -30,7 +30,6 @@ import {
   toConversationMessages,
 } from "../lib/agent/ego-prompt";
 import { SECURITY_SYSTEM_GUARDRAIL } from "../lib/security";
-import { isEgoEnabled } from "../lib/agent/ego-flag";
 import { strictSetEntry } from "../lib/workout/workout-session";
 import { buildTranscriptionSystemPrompt } from "../lib/voice-transcribe";
 import { EGO_EVAL_CASES } from "./ego-eval-cases";
@@ -77,42 +76,66 @@ section("final reply: suppresses empty or NO_REPLY after tools already notified"
 
 section("intentSchemaByAction maps every action to a schema that parses its own shape", () => {
   const actions = Object.keys(intentSchemaByAction);
-  for (const expected of ["calendar_add", "calendar_batch_add", "finance_add", "undo", "unknown"]) {
+  for (const expected of ["finance_add", "split_bill", "recurring_add", "workout_log", "undo", "unknown"]) {
     assert.ok(actions.includes(expected), `missing ${expected}`);
   }
   assert.ok(intentSchemaByAction.undo.safeParse({ action: "undo" }).success);
   assert.ok(
-    intentSchemaByAction.calendar_add.safeParse({
-      action: "calendar_add",
-      calendarName: "personal",
-      allDay: true,
-      title: "Gym",
-      date: "2026-10-17",
-    }).success
+    intentSchemaByAction.split_bill.safeParse({ action: "split_bill", total: 60, people: ["Me", "Sam"] })
+      .success
   );
 });
 
+section("features handed to Muse have no intent schema", () => {
+  for (const gone of [
+    "calendar_add",
+    "calendar_batch_add",
+    "calendar_view",
+    "todo_add",
+    "todo_view",
+    "email_draft",
+    "inbox_triage",
+    "memory_save",
+    "memory_recall",
+  ]) {
+    assert.ok(!(gone in intentSchemaByAction), `${gone} moved to Muse and must not be an intent`);
+  }
+});
+
+section("recurring_add only creates subscriptions (chores live in Muse)", () => {
+  const schema = intentSchemaByAction.recurring_add;
+  const sub = schema.safeParse({ action: "recurring_add", title: "Spotify", frequency: "monthly", amount: 11.98 });
+  assert.ok(sub.success);
+  assert.equal((sub.data as { type: string }).type, "subscription", "type defaults to subscription");
+  assert.ok(
+    !schema.safeParse({ action: "recurring_add", type: "recurring_task", title: "Pay rent", frequency: "monthly" })
+      .success,
+    "recurring_task is no longer accepted"
+  );
+});
 section("conversation context block is empty without context and includes what is given", () => {
   assert.equal(buildConversationContextBlock(undefined), "");
   assert.equal(buildConversationContextBlock({ recentChatHistory: [] }), "");
   const block = buildConversationContextBlock({
-    repliedMessageText: "Created event Gym",
-    activePendingCalendar: {
-      calendarName: "personal",
-      title: "Dentist",
-      allDay: true,
-      date: "2026-10-20",
+    repliedMessageText: "Logged lunch $14",
+    recentTransaction: {
+      transactionId: "txn_1",
+      type: "expense",
+      amount: "14.00",
+      currency: "SGD",
+      category: "Dining",
+      description: "Lunch",
+      timestamp: "2026-10-16 12:30",
     },
   });
   assert.match(block, /--- Conversation Context ---/);
   assert.match(block, /Replied-to message/);
-  assert.match(block, /Active pending calendar confirmation/);
-  assert.match(block, /Dentist/);
+  assert.match(block, /Most recently created\/modified finance transaction/);
+  assert.match(block, /txn_1/);
 });
-
 section("registry exposes its registered actions and each has a schema", () => {
   const registered = defaultRegistry.registeredActions();
-  assert.ok(registered.includes("calendar_add"));
+  assert.ok(registered.includes("split_bill"));
   assert.ok(registered.includes("undo"));
   for (const action of registered) {
     assert.ok(action in intentSchemaByAction, `${action} is registered but has no schema`);
@@ -142,7 +165,6 @@ function makeDeps(overrides: Partial<EgoToolDeps> = {}) {
       calls.workout.push(input);
       return true;
     },
-    search: async () => "Canberra is the capital of Australia.",
     processPendingImage: async () => true,
     markNotified: () => {
       calls.notified += 1;
@@ -185,8 +207,11 @@ section("every registered intent is a tool or explicitly excluded (drift check)"
 section("delegate and utility tools exist and every tool has a description", () => {
   const { deps } = makeDeps();
   const tools = buildEgoTools(deps);
-  for (const name of ["askFinanceAgent", "askWorkoutAgent", "webSearch", "processPendingImage"]) {
+  for (const name of ["askFinanceAgent", "askWorkoutAgent", "processPendingImage"]) {
     assert.ok(name in tools, `missing ${name}`);
+  }
+  for (const gone of ["webSearch", "calendar_add", "todo_add", "email_draft", "memory_save", "inbox_triage"]) {
+    assert.ok(!(gone in tools), `${gone} moved to Muse and must not be a tool`);
   }
   for (const [name, t] of Object.entries(tools)) {
     const description = (t as { description?: string }).description;
@@ -200,26 +225,25 @@ section("delegate and utility tools exist and every tool has a description", () 
 section("registry tool validates, applies defaults, dispatches and marks notified", async () => {
   const { deps, calls } = makeDeps();
   const tools = buildEgoTools(deps);
-  const result = await runTool(tools, "todo_add", { task: "buy milk" });
+  const result = await runTool(tools, "split_bill", { total: 60, people: ["Me", "Sam"] });
   assert.equal(result.ok, true);
   assert.equal(result.userNotified, true);
   assert.equal(calls.dispatched.length, 1);
-  const dispatched = calls.dispatched[0] as Extract<AssistantIntent, { action: "todo_add" }>;
-  assert.equal(dispatched.action, "todo_add");
-  assert.equal(dispatched.task, "buy milk");
-  assert.equal(dispatched.priority, "medium");
+  const dispatched = calls.dispatched[0] as Extract<AssistantIntent, { action: "split_bill" }>;
+  assert.equal(dispatched.action, "split_bill");
+  assert.equal(dispatched.total, 60);
+  assert.deepEqual(dispatched.people, ["Me", "Sam"]);
   assert.equal(calls.notified, 1);
-  assert.deepEqual(calls.toolCalls, ["todo_add"]);
-});
+  assert.deepEqual(calls.toolCalls, ["split_bill"]);
 
+  const sub = await runTool(tools, "recurring_add", { title: "Spotify", frequency: "monthly", amount: 11.98 });
+  assert.equal(sub.ok, true);
+  const added = calls.dispatched[1] as Extract<AssistantIntent, { action: "recurring_add" }>;
+  assert.equal(added.type, "subscription");
+});
 section("new convergence tools validate and dispatch properly", async () => {
   const { deps, calls } = makeDeps();
   const tools = buildEgoTools(deps);
-
-  // 1. inbox_triage
-  const r4 = await runTool(tools, "inbox_triage", { limit: 5 });
-  assert.equal(r4.ok, true);
-  assert.equal(calls.dispatched.pop()?.action, "inbox_triage");
 
   // 5. sync_transactions
   const r5 = await runTool(tools, "sync_transactions", {});
@@ -243,13 +267,13 @@ section("tool failure honesty: handler throw or not-handled returns ok:false and
       throw new Error("sheets is down");
     },
   });
-  const r1 = await runTool(buildEgoTools(throwing.deps), "todo_view", { timeframe: "today" });
+  const r1 = await runTool(buildEgoTools(throwing.deps), "iou_summary", {});
   assert.equal(r1.ok, false);
   assert.match(String(r1.error), /sheets is down/);
   assert.equal(throwing.calls.notified, 0);
 
   const unhandled = makeDeps({ dispatchIntent: async () => ({ handled: false }) });
-  const r2 = await runTool(buildEgoTools(unhandled.deps), "todo_view", { timeframe: "today" });
+  const r2 = await runTool(buildEgoTools(unhandled.deps), "iou_summary", {});
   assert.equal(r2.ok, false);
   assert.equal(unhandled.calls.notified, 0);
 });
@@ -258,72 +282,24 @@ section("malformed model arguments return a readable error and never reach the h
   const { deps, calls } = makeDeps();
   const tools = buildEgoTools(deps);
 
-  const missingRequired = await runTool(tools, "todo_complete", {});
+  const missingRequired = await runTool(tools, "recurring_add", { amount: 11.98 });
   assert.equal(missingRequired.ok, false);
-  assert.match(String(missingRequired.error), /query/);
+  assert.match(String(missingRequired.error), /title/);
 
-  const timedNoEnd = await runTool(tools, "calendar_add", {
-    calendarName: "personal",
-    allDay: false,
-    title: "Dentist",
-    start: "2026-10-17T15:00:00+08:00",
+  const badFrequency = await runTool(tools, "recurring_add", {
+    title: "Spotify",
+    frequency: "fortnightly",
+    amount: 11.98,
   });
-  assert.equal(timedNoEnd.ok, false);
-  assert.match(String(timedNoEnd.error), /end/);
+  assert.equal(badFrequency.ok, false);
+  assert.match(String(badFrequency.error), /frequency/);
 
-  const badOffset = await runTool(tools, "calendar_add", {
-    calendarName: "personal",
-    allDay: false,
-    title: "Dentist",
-    start: "2026-10-17T15:00:00Z",
-    end: "2026-10-17T16:00:00Z",
-  });
-  assert.equal(badOffset.ok, false);
+  const negative = await runTool(tools, "split_bill", { total: -5, people: ["Me", "Sam"] });
+  assert.equal(negative.ok, false);
 
   assert.equal(calls.dispatched.length, 0);
   assert.equal(calls.notified, 0);
 });
-
-section("calendar tools accept the flat model-friendly shapes", async () => {
-  const { deps, calls } = makeDeps();
-  const tools = buildEgoTools(deps);
-
-  const allDay = await runTool(tools, "calendar_add", {
-    calendarName: "personal",
-    allDay: true,
-    title: "Gym",
-    date: "2026-10-17",
-  });
-  assert.equal(allDay.ok, true);
-
-  const timed = await runTool(tools, "calendar_add", {
-    calendarName: "work",
-    allDay: false,
-    title: "Standup",
-    start: "2026-10-17T09:00:00+08:00",
-    end: "2026-10-17T09:30:00+08:00",
-  });
-  assert.equal(timed.ok, true);
-
-  const batch = await runTool(tools, "calendar_batch_add", {
-    calendarName: "personal",
-    events: [
-      { allDay: true, title: "Trip", date: "2026-10-20" },
-      {
-        allDay: false,
-        title: "Dinner",
-        start: "2026-10-21T19:00:00+08:00",
-        end: "2026-10-21T20:00:00+08:00",
-      },
-    ],
-  });
-  assert.equal(batch.ok, true);
-  assert.deepEqual(
-    calls.dispatched.map((i) => i.action),
-    ["calendar_add", "calendar_add", "calendar_batch_add"]
-  );
-});
-
 section("delegate tools: finance and workout report handled / not handled correctly", async () => {
   const { deps, calls } = makeDeps();
   const tools = buildEgoTools(deps);
@@ -350,13 +326,9 @@ section("delegate tools: finance and workout report handled / not handled correc
   assert.equal(declined.calls.notified, 0);
 });
 
-section("webSearch returns the answer without notifying; pending image notifies only when handled", async () => {
+section("pending image notifies only when handled", async () => {
   const { deps, calls } = makeDeps();
   const tools = buildEgoTools(deps);
-  const search = await runTool(tools, "webSearch", { query: "capital of Australia" });
-  assert.equal(search.ok, true);
-  assert.match(String(search.answer), /Canberra/);
-  assert.equal(calls.notified, 0);
 
   const img = await runTool(tools, "processPendingImage", { instruction: "log this receipt" });
   assert.equal(img.ok, true);
@@ -369,7 +341,6 @@ section("webSearch returns the answer without notifying; pending image notifies 
   assert.equal(noImg.ok, false);
   assert.equal(none.calls.notified, 0);
 });
-
 section("finance agent instructions: voice note only for voice, plus ported finance rules", () => {
   const base = { today: "2026-10-16", targetTransaction: null };
   const voice = buildFinanceInstructions({ ...base, inputMode: "voice" });
@@ -435,8 +406,11 @@ section("ego prompt: identity, routing rules, reply protocol and guardrail", () 
   const p = buildEgoInstructions(promptBase);
   assert.match(p, /EGO/);
   assert.match(p, /Everything Gets Optimized/);
-  for (const name of ["askFinanceAgent", "askWorkoutAgent", "webSearch", "calendar_add", "todo_add"]) {
+  for (const name of ["askFinanceAgent", "askWorkoutAgent", "split_bill", "recurring_add", "sync_transactions"]) {
     assert.ok(p.includes(name), `prompt should mention ${name}`);
+  }
+  for (const gone of ["webSearch", "calendar_add", "todo_add", "email_draft", "memory_save"]) {
+    assert.ok(!p.includes(gone), `prompt must not route to removed tool ${gone}`);
   }
   assert.ok(p.includes(NO_REPLY));
   assert.ok(p.includes(SECURITY_SYSTEM_GUARDRAIL));
@@ -459,31 +433,39 @@ section("ego prompt: 'today' is the Singapore date even when UTC is still the pr
   assert.ok(!/Current date in Singapore: 2026-10-16/.test(p));
 });
 
-section("ego prompt: includes pending-calendar context, excludes chat history, adds image and workout lines", () => {
+section("ego prompt: includes transaction context, excludes chat history, adds image and workout lines", () => {
   const p = buildEgoInstructions({
     ...promptBase,
     context: {
       recentChatHistory: [{ role: "user", text: "SECRET-HISTORY-LINE" }],
-      activePendingCalendar: { calendarName: "personal", title: "Dentist", allDay: true, date: "2026-10-20" },
+      recentTransaction: {
+        transactionId: "txn_9",
+        type: "expense",
+        amount: "6.20",
+        currency: "SGD",
+        category: "Dining",
+        description: "Kaya toast",
+        timestamp: "2026-10-16 08:10",
+      },
     },
     workoutLine: describeWorkoutContext({ day: 4, logged: [{}, {}] }),
     hasPendingImage: true,
     repliedToPhoto: false,
   });
-  assert.match(p, /Active pending calendar confirmation/);
-  assert.match(p, /Dentist/);
+  assert.match(p, /Kaya toast/);
   assert.ok(!p.includes("SECRET-HISTORY-LINE"), "history goes in messages, not the prompt");
   assert.match(p, /program day 4, 2 sets logged/);
   assert.match(p, /processPendingImage/);
 });
-
-section("ego prompt: a reminder with a clock time is still a to-do, not a calendar event", () => {
+section("ego prompt: calendar, to-dos, email, notes and web lookups are handed to Muse", () => {
   const p = buildEgoInstructions(promptBase);
-  assert.match(p, /remind me to call mom at 5 pm/i);
-  assert.match(p, /still todo_add/i);
-  assert.match(p, /unless the user (explicitly )?(says|asks)[^.]*calendar/i);
+  assert.match(p, /Muse/);
+  for (const topic of [/calendar/i, /to-dos/i, /email/i, /notes/i, /web/i]) {
+    assert.match(p, topic);
+  }
+  assert.match(p, /Do not pretend to do these/);
+  assert.match(p, /money or workout part, do that part/i);
 });
-
 section("workout context line", () => {
   assert.match(describeWorkoutContext(null), /no active workout/i);
   assert.match(describeWorkoutContext({ day: 2, logged: [{}] }), /1 set logged/);
@@ -524,14 +506,6 @@ section("conversation messages: earlier turns are context in ONE user message, n
   // The current message is last, and is not repeated inside the context.
   assert.ok(body.trimEnd().endsWith("dinner on friday"));
   assert.equal(body.split("dinner on friday").length - 1, 1);
-});
-
-section("EGO_ORCHESTRATOR flag: on by default, off only when set to off", () => {
-  assert.equal(isEgoEnabled({}), true);
-  assert.equal(isEgoEnabled({ EGO_ORCHESTRATOR: "" }), true);
-  assert.equal(isEgoEnabled({ EGO_ORCHESTRATOR: "on" }), true);
-  assert.equal(isEgoEnabled({ EGO_ORCHESTRATOR: "off" }), false);
-  assert.equal(isEgoEnabled({ EGO_ORCHESTRATOR: " OFF " }), false);
 });
 
 section("workout set shortcut: fires only with an active session and a strict weight x reps match", () => {
@@ -662,23 +636,17 @@ section("if the model run fails after tools already messaged the user, send a so
 });
 
 section("handler outcomes that already told the user it failed are not reported as success", async () => {
-  for (const status of [
-    "calendar_move_failed",
-    "finance_modify_not_found",
-    "calendar_delete_search_empty",
-    "todo_delete_search_empty",
-  ]) {
+  for (const status of ["finance_modify_failed", "finance_modify_not_found", "finance_delete_search_empty"]) {
     const { deps, calls } = makeDeps({
       dispatchIntent: async () => ({ handled: true, completionStatus: status }),
     });
-    const r = await runTool(buildEgoTools(deps), "todo_view", { timeframe: "today" });
+    const r = await runTool(buildEgoTools(deps), "iou_summary", {});
     assert.equal(r.ok, false, status);
     assert.equal(r.userNotified, true, status);
     assert.equal(calls.notified, 1, status);
     assert.match(String(r.error), /already told the user/i);
   }
 });
-
 section("a delegate that throws warns that it may have partly completed", async () => {
   const { deps, calls } = makeDeps({
     askFinance: async () => {
@@ -692,16 +660,9 @@ section("a delegate that throws warns that it may have partly completed", async 
   assert.equal(calls.notified, 0);
 });
 
-section("web search output is wrapped as untrusted data and the guardrail names it", async () => {
-  const { deps } = makeDeps();
-  const r = await runTool(buildEgoTools(deps), "webSearch", { query: "capital of Australia" });
-  assert.ok(String(r.answer).startsWith("<untrusted_web_result>"));
-  assert.ok(String(r.answer).trimEnd().endsWith("</untrusted_web_result>"));
-  assert.match(String(r.answer), /Canberra/);
-  assert.match(SECURITY_SYSTEM_GUARDRAIL, /search results/i);
+section("the guardrail treats replied-to text as data", () => {
   assert.match(SECURITY_SYSTEM_GUARDRAIL, /replied-to/i);
 });
-
 section("finance prompt tells the agent to relay conversion notices and budget alerts", () => {
   const p = buildFinanceInstructions({ today: "2026-10-16", targetTransaction: null });
   assert.match(p, /budgetAlerts/);

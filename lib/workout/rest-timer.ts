@@ -1,5 +1,4 @@
 import { sendTelegramMessage } from "../telegram";
-import { pushIfProactive } from "../app/push-default";
 import { deleteMemoryRow, listAllMemories } from "../memory";
 import { getDayPlan, MEMORY_SESSION_KEY } from "./ph3-program";
 import { applyEdits } from "./plan-edits";
@@ -92,13 +91,12 @@ export async function fireDueRestTimer(deps: RestTimerDeps = DEFAULT_DEPS): Prom
 
   if (moved) return "skipped";
 
-  let restText: string;
   try {
     const dayPlan = await planPromise;
     if (!dayPlan) return "skipped";
 
     const plan = applyEdits(dayPlan, session.edits ?? []);
-    restText = [
+    const restText = [
       "⏱ *Rest is over — you're up.*",
       "",
       buildSetPrompt(plan, session.exIdx, session.setIdx),
@@ -112,6 +110,5 @@ export async function fireDueRestTimer(deps: RestTimerDeps = DEFAULT_DEPS): Prom
     throw error;
   }
 
-  await pushIfProactive({ push: true }, "Rest is over", restText);
   return "sent";
 }
