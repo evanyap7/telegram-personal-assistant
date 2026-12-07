@@ -1,18 +1,18 @@
 import { sendTelegramMessage } from "../telegram";
+import type { CreditProvider } from "./ledger";
 import { aiLedger } from "./router";
 
 export type CreditsCommand =
   | { kind: "show" }
-  | { kind: "set"; provider: "anthropic" | "perplexity"; amountUsd: number }
+  | { kind: "set"; provider: CreditProvider; amountUsd: number }
   | { kind: "usage_error"; message: string };
 
 export const CREDITS_USAGE =
-  "Usage: /credits to see balances, or /credits set claude 20.00 (and /credits set perplexity 8.94) with the current dashboard balance in USD.";
+  "Usage: /credits to see your Claude balance, or /credits set claude 20.00 with the current dashboard balance in USD.";
 
-const PROVIDER_ALIASES: Record<string, "anthropic" | "perplexity"> = {
+const PROVIDER_ALIASES: Record<string, CreditProvider> = {
   claude: "anthropic",
   anthropic: "anthropic",
-  perplexity: "perplexity",
 };
 
 export function parseCreditsCommand(text: string): CreditsCommand | null {
@@ -44,7 +44,7 @@ export async function handleCreditsCommand(params: { chatId: number; text: strin
   const summary = await aiLedger.describe();
   const prefix =
     command.kind === "set"
-      ? `✅ ${command.provider === "anthropic" ? "Claude" : "Perplexity"} balance set to $${command.amountUsd.toFixed(2)}.\n\n`
+      ? `✅ Claude balance set to $${command.amountUsd.toFixed(2)}.\n\n`
       : "";
   await sendTelegramMessage(params.chatId, prefix + summary, undefined, null);
 }

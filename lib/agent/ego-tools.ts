@@ -54,7 +54,7 @@ export const TOOL_DESCRIPTIONS: Record<string, string> = {
   sync_transactions:
     "Scan Gmail for payment confirmations from DBS PayLah!, PayNow and Grab, and sync them to Google Sheets.",
   credits_view:
-    "Show remaining Anthropic Claude and Perplexity balances, credit warnings, and fallback status.",
+    "Show the remaining Anthropic Claude balance, credit warnings, and fallback status.",
   daily_briefing:
     "Show the morning brief (today's PH3 session and budget pacing) or the evening money recap on demand.",
 };

@@ -24,11 +24,10 @@ import {
   type BalanceStatus,
   type Provider,
 } from "../lib/ai/mode";
-import { PERPLEXITY_REQUEST_FEE_USD, costUsd } from "../lib/ai/pricing";
+import { costUsd } from "../lib/ai/pricing";
 import {
   CLAUDE_MIN_OUTPUT_TOKENS,
   NoModelAvailableError,
-  PERPLEXITY_COOLDOWN_MS,
   buildHandle,
   createRouter,
   mergeProviderOptions,
@@ -45,7 +44,7 @@ const status = (start: number | null, spent: number): BalanceStatus => ({
   startBalanceUsd: start,
   spentUsd: spent,
 });
-const ALL = { anthropic: true, perplexity: true, gemini: true };
+const ALL = { anthropic: true, gemini: true };
 
 // ---- sections ----
 
@@ -116,24 +115,19 @@ section("Claude tier chains follow Haiku, Sonnet, Opus by job", () => {
   assert.deepEqual(ids("parse"), ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]);
   assert.deepEqual(ids("agent"), ["claude-sonnet-5-5", "claude-opus-5-5"]);
   assert.deepEqual(ids("vision"), ["claude-sonnet-5-5", "claude-opus-5-5"]);
-  assert.deepEqual(ids("search"), ["claude-sonnet-5-5", "claude-opus-5-5"]);
   assert.deepEqual(ids("audio"), [], "Claude cannot take audio");
   assert.ok(claudeChain("agent").every((c) => c.provider === "anthropic"));
 });
 
-section("candidates: Claude for text, Perplexity first for search, Gemini only for audio", () => {
-  const ids = (role: Parameters<typeof claudeChain>[0], perplexityDown = false, available = ALL) =>
-    candidatesFor(role, available, perplexityDown).map((c) => c.modelId);
+section("candidates: Claude for text, Gemini only for audio", () => {
+  const ids = (role: Parameters<typeof claudeChain>[0], available = ALL) =>
+    candidatesFor(role, available).map((c) => c.modelId);
   assert.deepEqual(ids("classifier"), ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]);
   assert.deepEqual(ids("agent"), ["claude-sonnet-5-5", "claude-opus-5-5"]);
-  assert.deepEqual(ids("search"), ["sonar", "claude-sonnet-5-5", "claude-opus-5-5"]);
-  assert.deepEqual(ids("search", true), ["claude-sonnet-5-5", "claude-opus-5-5"], "breaker open");
-  assert.deepEqual(ids("search", false, { ...ALL, perplexity: false }), ["claude-sonnet-5-5", "claude-opus-5-5"]);
-  assert.deepEqual(ids("classifier", false, { ...ALL, anthropic: false }), [], "no Claude key, no candidates");
-  assert.deepEqual(ids("search", false, { ...ALL, anthropic: false }), ["sonar"], "search can still reach Perplexity");
+  assert.deepEqual(ids("classifier", { ...ALL, anthropic: false }), [], "no Claude key, no candidates");
   assert.deepEqual(ids("audio"), ["gemini-3.6-flash"]);
-  assert.deepEqual(ids("audio", false, { ...ALL, gemini: false }), [], "audio never falls to Claude");
-  for (const role of ["classifier", "parse", "agent", "vision", "search"] as const) {
+  assert.deepEqual(ids("audio", { ...ALL, gemini: false }), [], "audio never falls to Claude");
+  for (const role of ["classifier", "parse", "agent", "vision"] as const) {
     assert.ok(!ids(role).some((id) => id.startsWith("gemini")), `${role} must not use Gemini`);
   }
 });
@@ -143,7 +137,6 @@ section("pricing", () => {
   assert.equal(costUsd("claude-sonnet-5-5", 1_000_000, 0), 2);
   assert.equal(costUsd("claude-opus-5-5", 0, 1_000_000), 20);
   assert.equal(costUsd("gemini-3.6-flash", 1_000_000, 1_000_000), 4.5);
-  assert.equal(costUsd("sonar", 0, 0), PERPLEXITY_REQUEST_FEE_USD, "Sonar adds its per-request fee");
   assert.ok(costUsd("some-future-model", 1_000_000, 1_000_000) > 0, "unknown models use a conservative price");
   assert.equal(costUsd("claude-haiku-5-5", 0, 0), 0);
 });
@@ -153,7 +146,6 @@ function memoryStore() {
   const usage: UsageRow[] = [];
   const alerts: Record<CreditProvider, AlertState> = {
     anthropic: { warnedLevel: 0 },
-    perplexity: { warnedLevel: 0 },
   };
   const calls = { readUsage: 0, appendUsage: 0 };
   let failAppend = false;
@@ -165,7 +157,6 @@ function memoryStore() {
     },
     readAlertState: async () => ({
       anthropic: { ...alerts.anthropic },
-      perplexity: { ...alerts.perplexity },
     }),
     setBalance: async (p, usd, setAt) => {
       balances[p] = { startBalanceUsd: usd, setAt };
@@ -217,12 +208,12 @@ section("sumSpent counts only the provider's spend since the balance was set", (
   const rows = [
     row("anthropic", 1, "2026-10-01T00:00:00.000Z"),
     row("anthropic", 2, "2026-10-10T00:00:00.000Z"),
-    row("perplexity", 5, "2026-10-10T00:00:00.000Z"),
+    row("gemini", 5, "2026-10-10T00:00:00.000Z"),
     row("anthropic", 4, "2026-10-12T00:00:00.000Z"),
   ];
   assert.equal(sumSpent(rows, "anthropic", "2026-10-05T00:00:00.000Z"), 6);
   assert.equal(sumSpent(rows, "anthropic", ""), 7);
-  assert.equal(sumSpent(rows, "gemini", ""), 0);
+  assert.equal(sumSpent(rows, "gemini", ""), 5);
 });
 
 section("ledger: an unknown balance never warns", async () => {
@@ -259,17 +250,17 @@ section("ledger: 10% then 5% each warn exactly once", async () => {
 
 section("ledger: jumping straight to 3% sends only the 5% warning", async () => {
   const h = ledgerHarness();
-  await h.ledger.setBalance("perplexity", 10);
+  await h.ledger.setBalance("anthropic", 10);
   h.c.advance(1000);
-  await h.ledger.recordUsage(row("perplexity", 9.7, h.c.iso()));
+  await h.ledger.recordUsage(row("anthropic", 9.7, h.c.iso()));
   h.c.advance(STATE_TTL_MS + 1);
   await h.ledger.checkWarnings();
   assert.equal(h.notes.length, 1);
-  assert.match(h.notes[0], /Perplexity/);
+  assert.match(h.notes[0], /Claude/);
   assert.match(h.notes[0], /5%/);
 });
 
-section("ledger: setting a balance re-arms both warnings", async () => {
+section("ledger: setting a balance re-arms the warnings", async () => {
   const h = ledgerHarness();
   await h.ledger.setBalance("anthropic", 100);
   h.c.advance(1000);
@@ -291,7 +282,7 @@ section("ledger: setting a balance re-arms both warnings", async () => {
 
 section("ledger: setting a balance of zero warns immediately", async () => {
   const h = ledgerHarness();
-  await h.ledger.setBalance("perplexity", 0);
+  await h.ledger.setBalance("anthropic", 0);
   assert.equal(h.notes.length, 1);
   assert.match(h.notes[0], /5%/);
 });
@@ -308,9 +299,6 @@ section("ledger: a depletion alert is rate-limited to one per 30 minutes", async
   h.c.advance(2000);
   await h.ledger.alertDepleted("anthropic");
   assert.equal(h.notes.length, 2);
-  await h.ledger.alertDepleted("perplexity");
-  assert.equal(h.notes.length, 3, "each provider has its own cool-down");
-  assert.match(h.notes[2], /Perplexity/);
 });
 
 section("ledger: state is cached for a minute", async () => {
@@ -338,20 +326,15 @@ section("ledger: /credits text shows percent left, unset hints and the footer", 
   h.c.advance(STATE_TTL_MS + 1);
   const text = await h.ledger.describe();
   assert.match(text, /Claude: about \$75\.00 left of \$100\.00 \(75\.0%\)/);
-  assert.match(text, /Perplexity: balance not set/);
-  assert.match(text, /\/credits set perplexity/);
+  assert.doesNotMatch(text, /Perplexity/, "web search moved to Muse; only Claude is tracked");
   assert.match(text, /10% and 5%/);
 });
 
-section("sheet layout: the old Gemini layout is migrated and keeps the Perplexity balance", () => {
-  const old = [
-    ["gemini", "25", "2026-10-01T00:00:00.000Z", "0", ""],
-    ["perplexity", "8.94", "2026-10-02T00:00:00.000Z", "5", "x"],
-  ];
-  const migrated = migrateCreditsRows(old);
+section("sheet layout: the old Gemini layout is migrated to the Claude row", () => {
+  const migrated = migrateCreditsRows([["gemini", "25", "2026-10-01T00:00:00.000Z", "0", ""]]);
   assert.ok(migrated);
+  assert.equal(migrated.length, 2, "only the header and Claude rows are written");
   assert.deepEqual(migrated[1], ["anthropic", "", "", "0", ""]);
-  assert.deepEqual(migrated[2], ["perplexity", "8.94", "2026-10-02T00:00:00.000Z", "0", ""]);
 });
 
 section("sheet layout: the new layout and unrecognised sheets are left alone", () => {
@@ -390,7 +373,6 @@ function routerHarness(o: {
   const generated: Array<Record<string, unknown>> = [];
   const used: UsageRow[] = [];
   const alerts: string[] = [];
-  const clockMs = { t: 1_000_000 };
   let warningChecks = 0;
   const deps: RouterDeps = {
     ledger: {
@@ -404,7 +386,7 @@ function routerHarness(o: {
       },
       alertDepleted: async (p) => void alerts.push(p),
     },
-    available: () => ({ anthropic: true, perplexity: true, gemini: true, ...(o.available ?? {}) }),
+    available: () => ({ anthropic: true, gemini: true, ...(o.available ?? {}) }),
     makeModel: (c) => ({ specificationVersion: "test", provider: c.provider, modelId: c.modelId }) as never,
     generate: (async (params: Record<string, unknown>) => {
       generated.push(params);
@@ -413,13 +395,12 @@ function routerHarness(o: {
       if (failure) throw failure;
       return { text: `ok from ${modelId}`, usage: { inputTokens: 1000, outputTokens: 500 } };
     }) as never,
-    now: () => clockMs.t,
   };
-  return { router: createRouter(deps), generated, used, alerts, clockMs, checks: () => warningChecks };
+  return { router: createRouter(deps), generated, used, alerts, checks: () => warningChecks };
 }
 
 const modelOf = (p: Record<string, unknown>) => (p.model as { modelId: string }).modelId;
-const perplexityOut = Object.assign(new Error("insufficient credits"), { statusCode: 429 });
+const creditsOut = Object.assign(new Error("insufficient credits"), { statusCode: 429 });
 const claudeOut = Object.assign(new Error("Your credit balance is too low to access the Anthropic API."), {
   statusCode: 400,
 });
@@ -445,18 +426,6 @@ section("router: agent role starts at Sonnet without forced effort", async () =>
   assert.equal(h.generated[0].providerOptions, undefined);
 });
 
-section("router: search goes to Perplexity first and keeps its temperature", async () => {
-  const h = routerHarness();
-  const { handle } = await h.router.generateTextRouted("search", {
-    prompt: "q",
-    temperature: 0.2,
-    maxOutputTokens: 500,
-  });
-  assert.equal(handle.modelId, "sonar");
-  assert.equal(h.generated[0].temperature, 0.2);
-  assert.equal(h.generated[0].maxOutputTokens, 500);
-});
-
 section("router: audio uses Gemini only, keeps temperature, and is logged as Gemini", async () => {
   const h = routerHarness();
   const { handle } = await h.router.generateTextRouted("audio", {
@@ -472,7 +441,7 @@ section("router: audio uses Gemini only, keeps temperature, and is logged as Gem
 });
 
 section("router: when Gemini fails, audio fails loudly instead of going to Claude (no alert for Gemini)", async () => {
-  const h = routerHarness({ failOn: { "gemini-3.6-flash": perplexityOut } });
+  const h = routerHarness({ failOn: { "gemini-3.6-flash": creditsOut } });
   await assert.rejects(() => h.router.generateTextRouted("audio", { prompt: "x" }), /credits/);
   assert.deepEqual(h.generated.map(modelOf), ["gemini-3.6-flash"], "Claude is never tried for audio");
   assert.deepEqual(h.alerts, [], "Gemini credits are not tracked, so no alert");
@@ -482,34 +451,6 @@ section("router: when Gemini fails, audio fails loudly instead of going to Claud
     () => noKey.router.generateTextRouted("audio", { prompt: "x" }),
     (err: unknown) => err instanceof NoModelAvailableError
   );
-});
-
-section("router: Perplexity depletion falls to Claude, alerts once, and opens a 30-minute breaker", async () => {
-  const h = routerHarness({ failOn: { sonar: perplexityOut } });
-  const first = await h.router.generateTextRouted("search", { prompt: "q" });
-  assert.equal(first.handle.modelId, "claude-sonnet-5-5");
-  assert.deepEqual(h.alerts, ["perplexity"]);
-  assert.deepEqual(h.generated.map(modelOf), ["sonar", "claude-sonnet-5-5"]);
-
-  await h.router.generateTextRouted("search", { prompt: "q2" });
-  assert.deepEqual(
-    h.generated.map(modelOf),
-    ["sonar", "claude-sonnet-5-5", "claude-sonnet-5-5"],
-    "no second call to Perplexity while the breaker is open"
-  );
-
-  h.clockMs.t += PERPLEXITY_COOLDOWN_MS + 1;
-  await h.router.generateTextRouted("search", { prompt: "q3" });
-  assert.equal(modelOf(h.generated[3]), "sonar", "Perplexity is probed again after the cool-down");
-});
-
-section("router: a transient Perplexity error falls to Claude without opening the breaker", async () => {
-  const h = routerHarness({ failOn: { sonar: { statusCode: 500 } } });
-  const first = await h.router.generateTextRouted("search", { prompt: "q" });
-  assert.equal(first.handle.modelId, "claude-sonnet-5-5");
-  assert.deepEqual(h.alerts, []);
-  await h.router.generateTextRouted("search", { prompt: "q2" });
-  assert.equal(modelOf(h.generated[2]), "sonar", "Perplexity is tried again right away");
 });
 
 section("router: Claude tiers escalate Haiku to Sonnet to Opus, then the last error is thrown", async () => {
@@ -552,8 +493,6 @@ section("router: no Claude key means no model for Claude roles", async () => {
     () => h.router.generateTextRouted("classifier", { prompt: "hi" }),
     (err: unknown) => err instanceof NoModelAvailableError
   );
-  const search = await h.router.generateTextRouted("search", { prompt: "q" });
-  assert.equal(search.handle.modelId, "sonar");
 });
 
 section("router: records usage with the computed cost and checks warnings after each call", async () => {
@@ -579,9 +518,9 @@ section("handle and provider-option helpers", () => {
   const claudeHandle = buildHandle({ provider: "anthropic", modelId: "claude-haiku-5-5" }, "parse", () => ({}) as never);
   assert.deepEqual(claudeHandle.sampling(0), {});
   assert.equal(claudeHandle.isClaude, true);
-  const sonarHandle = buildHandle({ provider: "perplexity", modelId: "sonar" }, "search", () => ({}) as never);
-  assert.deepEqual(sonarHandle.sampling(0.2), { temperature: 0.2 });
-  assert.equal(sonarHandle.providerOptions, undefined);
+  const geminiHandle = buildHandle({ provider: "gemini", modelId: "gemini-3.6-flash" }, "audio", () => ({}) as never);
+  assert.deepEqual(geminiHandle.sampling(0.2), { temperature: 0.2 });
+  assert.equal(geminiHandle.providerOptions, undefined);
   assert.deepEqual(mergeProviderOptions({ anthropic: { a: 1 } }, { anthropic: { b: 2 }, other: { c: 3 } }), {
     anthropic: { a: 1, b: 2 },
     other: { c: 3 },
@@ -589,7 +528,7 @@ section("handle and provider-option helpers", () => {
   assert.equal(mergeProviderOptions(undefined, undefined), undefined);
 });
 
-section("/credits parsing: Claude and Perplexity only", () => {
+section("/credits parsing: Claude only", () => {
   assert.equal(parseCreditsCommand("hello"), null);
   assert.equal(parseCreditsCommand("/creditsx"), null);
   assert.equal(parseCreditsCommand("/todo"), null);
@@ -605,11 +544,6 @@ section("/credits parsing: Claude and Perplexity only", () => {
     provider: "anthropic",
     amountUsd: 12.5,
   });
-  assert.deepEqual(parseCreditsCommand("/credits set perplexity 8.94"), {
-    kind: "set",
-    provider: "perplexity",
-    amountUsd: 8.94,
-  });
   assert.deepEqual(parseCreditsCommand("/credits set claude 0"), {
     kind: "set",
     provider: "anthropic",
@@ -621,6 +555,7 @@ section("/credits parsing: Claude and Perplexity only", () => {
     "/credits set claude abc",
     "/credits set claude -5",
     "/credits set gemini 5",
+    "/credits set perplexity 8.94",
     "/credits nonsense",
   ]) {
     assert.deepEqual(parseCreditsCommand(bad), { kind: "usage_error", message: CREDITS_USAGE }, bad);
@@ -637,7 +572,7 @@ function sourceFiles(dir: string): string[] {
   return out;
 }
 
-section("no file outside the router picks a Claude, Perplexity or Gemini model directly", () => {
+section("no file outside the router picks a Claude or Gemini model directly", () => {
   const root = process.cwd();
   const offenders: string[] = [];
   for (const dir of ["app", "lib"]) {
@@ -651,14 +586,11 @@ section("no file outside the router picks a Claude, Perplexity or Gemini model d
 });
 
 /**
- * Gemini is kept for two jobs Claude cannot do: voice-note transcription and the app's
- * spoken replies (text-to-speech, lib/app/tts.ts).
+ * Gemini is kept for the one job Claude cannot do: voice-note transcription.
  * scripts/ai-live-check.ts only sets `gemini: false` because the provider type needs the key.
  */
 const GEMINI_ALLOWED_IN = [
   "lib/voice-transcribe.ts",
-  "lib/app/tts.ts", // text-to-speech for the app's spoken replies
-  "scripts/test-app-speech.ts",
   "lib/ai/mode.ts",
   "lib/ai/pricing.ts",
   "lib/ai/router.ts",
@@ -675,7 +607,7 @@ section("Gemini appears only in the voice and routing files", () => {
     .filter((f) => !GEMINI_ALLOWED_IN.includes(path.relative(root, f)))
     .filter((f) => /gemini|@ai-sdk\/google|GOOGLE_GENERATIVE_AI/i.test(fs.readFileSync(f, "utf8")))
     .map((f) => path.relative(root, f));
-  assert.deepEqual(offenders, [], "Gemini is only for voice transcription and speech; everything else uses Claude");
+  assert.deepEqual(offenders, [], "Gemini is only for voice transcription; everything else uses Claude");
 });
 
 // ---- runner ----
