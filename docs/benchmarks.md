@@ -3,9 +3,9 @@
 > **2026-12-07: EGO was trimmed to finance and coaching** (calendar, to-dos, email,
 > notes and web search moved to Muse). The routing eval set changed with it (now 33
 > cases, including "hand this to Muse" no-tool cases), and the intent classifier,
-> `bench:intent`, `bench:cost` and the `/ego` app were removed. The figures below
-> were measured on the **old** EGO. Re-run `npm run eval:ego` before quoting a
-> routing-accuracy number for the current version.
+> `bench:intent`, `bench:cost` and the `/ego` app were removed. Routing accuracy
+> was re-run on the trimmed EGO on 2026-12-08 (see below). The other figures were
+> measured on the **old** EGO.
 
 Re-run on **2026-11-03** at commit `5352d1c`, against the live model APIs.
 These are the only figures the README, CV and portfolio quote. Re-run before
@@ -13,7 +13,7 @@ quoting any of them again, because model latency and prices change.
 
 | Script | What it measures | Fixture |
 | --- | --- | --- |
-| `npm run eval:ego` | Whether the EGO orchestrator picks the right tool(s) | 39 messages (text, voice-style, multi-action and no-tool cases) in `scripts/eval-ego.ts` |
+| `npm run eval:ego` | Whether the EGO orchestrator picks the right tool(s) | 33 messages (text, voice-style, multi-action and no-tool cases) in `scripts/ego-eval-cases.ts`; 39 before 2026-12-07 |
 | `npm run bench:intent` (removed 2026-12-07) | Latency of the old intent classifier (`parseAssistantIntent`) | 21 messages × 3 runs = 63 calls |
 | `npm run bench:cost` (removed 2026-12-07) | Latency and cost of one classification call on each model | 21 messages per model |
 | `npm run bench:parallel` | Receipt sync: sequential `await` vs `Promise.allSettled` | 6 receipt emails, run 3 times |
@@ -23,6 +23,19 @@ Models: `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, Perplexity
 not benchmarked here.
 
 ## Routing accuracy (eval:ego)
+
+**Current EGO: 33 / 33 correct (100%)**, mean 2,075 ms per message. Run on
+2026-12-08 at commit `6f5a158` with `claude-sonnet-5-5`, against the live model
+API. A second run the same day also scored 33 / 33 (mean 1,974 ms).
+
+The set is the 33 messages in `scripts/ego-eval-cases.ts`: 26 requests EGO
+should act on (money, training, briefs, undo), one greeting, and 6 calendar,
+to-do, email and note requests that must call no tool, because Muse handles
+those now. It is my own set, not an independent benchmark, and a small one, so
+a perfect score says the routing holds on these cases and nothing more. It checks which tool is chosen, not whether the tool then does the
+right thing.
+
+### Old EGO, before the Muse handoff
 
 **38 / 39 correct (97%)**, mean 3,198 ms per message.
 
