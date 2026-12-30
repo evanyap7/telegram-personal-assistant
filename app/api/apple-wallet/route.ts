@@ -58,7 +58,6 @@ function normalizeAmount(val: unknown): number | null {
     if (cleaned.includes(",") && !cleaned.includes(".")) {
       cleaned = cleaned.replace(",", ".");
     }
-    // Strip currency symbols and letters, keeping digits, dot, minus
     cleaned = cleaned.replace(/[^0-9.-]/g, "");
     const num = parseFloat(cleaned);
     if (!Number.isNaN(num) && num > 0) {
@@ -69,14 +68,12 @@ function normalizeAmount(val: unknown): number | null {
 }
 
 function getField(source: Record<string, unknown>, candidateKeys: string[]): unknown {
-  // 1. Direct key lookup
   for (const key of candidateKeys) {
     if (source[key] !== undefined && source[key] !== null && source[key] !== "") {
       return source[key];
     }
   }
 
-  // 2. Normalized lookup (lowercase, stripped spaces, underscores, hyphens)
   const normMap = new Map<string, unknown>();
   for (const [k, v] of Object.entries(source)) {
     normMap.set(k.toLowerCase().replace(/[\s_-]/g, ""), v);
@@ -97,7 +94,6 @@ function getField(source: Record<string, unknown>, candidateKeys: string[]): unk
 function quickCategorizeMerchant(merchant: string): Category | null {
   const lower = merchant.toLowerCase();
 
-  // Dining
   if (
     lower.includes("starbucks") ||
     lower.includes("mcdonald") ||
@@ -128,7 +124,6 @@ function quickCategorizeMerchant(merchant: string): Category | null {
     return "Dining";
   }
 
-  // Transport
   if (
     lower.includes("grab") ||
     lower.includes("gojek") ||
@@ -148,7 +143,6 @@ function quickCategorizeMerchant(merchant: string): Category | null {
     return "Transport";
   }
 
-  // Groceries
   if (
     lower.includes("fairprice") ||
     lower.includes("ntuc") ||
@@ -165,7 +159,6 @@ function quickCategorizeMerchant(merchant: string): Category | null {
     return "Groceries";
   }
 
-  // Shopping
   if (
     lower.includes("uniqlo") ||
     lower.includes("zara") ||
@@ -186,7 +179,6 @@ function quickCategorizeMerchant(merchant: string): Category | null {
     return "Shopping";
   }
 
-  // Entertainment
   if (
     lower.includes("cinema") ||
     lower.includes("golden village") ||
@@ -201,7 +193,6 @@ function quickCategorizeMerchant(merchant: string): Category | null {
     return "Entertainment";
   }
 
-  // Utilities
   if (
     lower.includes("singtel") ||
     lower.includes("starhub") ||
@@ -214,7 +205,6 @@ function quickCategorizeMerchant(merchant: string): Category | null {
     return "Utilities";
   }
 
-  // Healthcare
   if (
     lower.includes("clinic") ||
     lower.includes("hospital") ||
@@ -272,12 +262,10 @@ function verifyAuth(req: NextRequest, bodySecret?: unknown): boolean {
     return false;
   }
 
-  // 1. Check body secret if passed by Shortcut
   if (typeof bodySecret === "string" && safeCompare(bodySecret.trim(), expectedSecret)) {
     return true;
   }
 
-  // 2. Check headers
   const headerKey =
     req.headers.get("x-api-key") ||
     req.headers.get("x-wallet-secret") ||
@@ -287,7 +275,6 @@ function verifyAuth(req: NextRequest, bodySecret?: unknown): boolean {
     return true;
   }
 
-  // 3. Check query parameters
   const queryKey =
     req.nextUrl.searchParams.get("key") ||
     req.nextUrl.searchParams.get("secret") ||
@@ -303,7 +290,6 @@ function verifyAuth(req: NextRequest, bodySecret?: unknown): boolean {
 async function processWalletTransaction(rawPayload: Record<string, unknown>) {
   let payload: Record<string, unknown> = { ...rawPayload };
 
-  // Unwrap any nested wrapper like "transaction", "shortcut input", "data", "body", "payload"
   const wrapperKeys = ["transaction", "shortcut input", "shortcutinput", "data", "body", "payload", "input"];
   for (const [key, val] of Object.entries(payload)) {
     if (
@@ -444,10 +430,8 @@ async function processWalletTransaction(rawPayload: Record<string, unknown>) {
   // Safe date resolution (never throws RangeError)
   const dateObj = parseSingaporeDate(rawDate ? String(rawDate) : undefined);
 
-  // Determine category with merchant & item context
   const category = await inferCategoryWithAI(merchant, categoryStr, item);
 
-  // Build description without hallucination
   const description = item
     ? card
       ? `${item} @ ${merchant} (Apple Pay - ${card})`
@@ -475,7 +459,6 @@ async function processWalletTransaction(rawPayload: Record<string, unknown>) {
   }
 
   try {
-    // 1. Add transaction to Google Sheets
     const result = await addTransaction({
       type: "expense",
       amount,
@@ -485,7 +468,6 @@ async function processWalletTransaction(rawPayload: Record<string, unknown>) {
       transactionTimestamp: dateObj,
     });
 
-    // 2. Notify User via Telegram
     const allowedUserId = Number(process.env.TELEGRAM_ALLOWED_USER_ID);
     if (allowedUserId) {
       const displayDate = formatSingaporeTimestamp(dateObj);
@@ -608,7 +590,6 @@ export async function POST(req: NextRequest) {
       ? (body as Record<string, unknown>)
       : {};
 
-  // Combine query parameters and body so nothing is missed
   const queryParams: Record<string, unknown> = {};
   for (const [k, v] of req.nextUrl.searchParams.entries()) {
     queryParams[k] = v;

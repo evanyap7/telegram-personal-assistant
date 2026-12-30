@@ -249,13 +249,10 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#fdf6e9] text-[#0a0a0a] font-sans relative overflow-x-hidden">
-      {/* Flat dotted texture */}
       <div className="fixed inset-0 pointer-events-none bg-tech-grid opacity-70 z-0" />
 
-      {/* NAVBAR — flat, thick bottom border, no blur */}
       <header className="sticky top-0 z-50 bg-[#fdf6e9]/95 border-b-[3px] border-[#0a0a0a]">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-3.5 flex items-center justify-between">
-          {/* Brand Mark */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-[#ffd21f] border-[3px] border-[#0a0a0a] flex items-center justify-center shadow-[3px_3px_0_#0a0a0a]">
               <IconBolt className="w-4 h-4 text-[#0a0a0a] fill-current" />
@@ -271,7 +268,6 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Navigation Links */}
           <nav className="hidden md:flex items-center gap-6 text-xs font-bold uppercase tracking-wide text-[#0a0a0a]">
             <a href="#showcase" className="hover:bg-[#ffd21f] px-2 py-1 rounded-md border-2 border-transparent hover:border-[#0a0a0a] transition-all">
               Workbench
@@ -287,7 +283,6 @@ export default function Home() {
             </a>
           </nav>
 
-          {/* TOP RIGHT: Built-by badge */}
           <div className="flex items-center gap-2.5">
             <a
               href="https://www.linkedin.com/in/evanyapzhikai/"
@@ -316,9 +311,7 @@ export default function Home() {
         </div>
       </header>
 
-      {/* MAIN CONTAINER */}
       <div className="relative z-10 max-w-6xl mx-auto px-5 sm:px-8 pb-24">
-        {/* HERO SECTION */}
         <section className="py-14 sm:py-20 text-center sm:text-left relative">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md bg-white border-[3px] border-[#0a0a0a] shadow-[4px_4px_0_#0a0a0a] text-[#0a0a0a] text-xs font-mono font-bold mb-7">
             <span className="w-1.5 h-1.5 rounded-full bg-[#3ecf6e] border border-[#0a0a0a]" />
@@ -339,7 +332,6 @@ export default function Home() {
             into Google Sheets in under 3 seconds.
           </p>
 
-          {/* Quick Filter Switchers */}
           <div className="mt-8 flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs">
             <span className="text-[#0a0a0a]/60 text-[11px] font-mono uppercase tracking-wider font-bold mr-1">
               Select Trigger:
@@ -370,7 +362,6 @@ export default function Home() {
             ))}
           </div>
 
-          {/* Technical Telemetry Grid */}
           <div className="mt-12 grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 max-w-4xl">
             {[
               { label: "Fintech Latency", value: "< 3s", sub: "NFC Tap & Pub/Sub Push", icon: <IconClock className="w-4 h-4" />, accent: "bg-[#ffd21f]" },
@@ -394,7 +385,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* INTERACTIVE WORKBENCH */}
         <section id="showcase" className="my-12 sm:my-20 scroll-mt-24">
           <div className="text-center max-w-2xl mx-auto mb-8">
             <span className="text-xs font-mono font-bold tracking-wider uppercase text-[#0a0a0a] px-3 py-1 rounded-md bg-[#ffd21f] border-2 border-[#0a0a0a]">
@@ -408,7 +398,6 @@ export default function Home() {
             </p>
           </div>
 
-          {/* Workbench Tabs */}
           <div className="flex justify-center mb-6">
             <div className="p-1.5 rounded-xl bg-white border-[3px] border-[#0a0a0a] flex flex-wrap items-center justify-center gap-1.5 shadow-[5px_5px_0_#0a0a0a]">
               {(
@@ -449,7 +438,6 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Workbench Display Console */}
           <div className="nb-panel rounded-2xl p-6 sm:p-8 relative">
             <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b-[3px] border-[#0a0a0a]">
               <div>
@@ -468,7 +456,6 @@ export default function Home() {
                 </p>
               </div>
 
-              {/* View mode toggle */}
               <div className="flex items-center gap-1 p-1 rounded-lg bg-[#fdf6e9] border-2 border-[#0a0a0a] text-xs">
                 <button
                   type="button"
@@ -498,7 +485,6 @@ export default function Home() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6 items-stretch">
-              {/* Left Column: Serverless Log Pipeline (inverted flat terminal) */}
               <div className="rounded-xl bg-[#0a0a0a] border-[3px] border-[#0a0a0a] p-5 font-mono text-xs flex flex-col justify-between min-h-[320px]">
                 <div>
                   <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/15 text-white/50 text-[11px] uppercase tracking-wider">
@@ -567,7 +553,6 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* Right Column: Dynamic View */}
               <div className="rounded-xl bg-[#fdf6e9] border-[3px] border-[#0a0a0a] p-6 flex flex-col justify-between min-h-[320px]">
                 {viewMode === "card" ? (
                   <>
@@ -604,7 +589,6 @@ export default function Home() {
                       </div>
                     </div>
 
-                    {/* Interactive Action Buttons */}
                     <div className="grid grid-cols-2 gap-2 pt-2">
                       <button
                         type="button"
@@ -679,7 +663,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* SYSTEM CAPABILITIES BENTO MATRIX */}
         <section id="features" className="my-16 sm:my-24">
           <div className="text-center max-w-2xl mx-auto mb-12">
             <span className="text-xs font-mono font-bold tracking-wider uppercase text-[#0a0a0a] px-3 py-1 rounded-md bg-[#ffd21f] border-2 border-[#0a0a0a]">
@@ -694,7 +677,6 @@ export default function Home() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {/* Bento 1: Wide Fintech Hub */}
             <div className="md:col-span-2 nb-card p-7 rounded-2xl relative">
               <div className="flex items-start justify-between mb-4">
                 <div className="p-3 rounded-xl bg-[#4d7cff] border-2 border-[#0a0a0a] text-white">
@@ -728,7 +710,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Bento 2: Voice Audio Buffer */}
             <div className="nb-card p-7 rounded-2xl flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between mb-4">
@@ -753,7 +734,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Bento 3: Bill Splitting */}
             <div className="nb-card p-7 rounded-2xl flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between mb-4">
@@ -778,7 +758,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Bento 4: Receipt Vision */}
             <div className="nb-card p-7 rounded-2xl flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between mb-4">
@@ -803,7 +782,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Bento 5: Zero-Trust Security */}
             <div className="nb-card p-7 rounded-2xl flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between mb-4">
@@ -828,7 +806,6 @@ export default function Home() {
               </div>
             </div>
 
-            {/* Bento 6: Workout Agent */}
             <div className="md:col-span-3 nb-card p-7 rounded-2xl">
               <div className="flex items-start justify-between mb-4">
                 <div className="p-3 rounded-xl bg-[#ff8a3d] border-2 border-[#0a0a0a] text-[#0a0a0a]">
@@ -865,7 +842,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* ARCHITECTURE PIPELINE */}
         <section id="architecture" className="my-16 sm:my-24">
           <div className="nb-panel p-8 sm:p-10 rounded-2xl relative">
             <div className="max-w-3xl mb-8">
@@ -940,7 +916,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* COMMAND REFERENCE */}
         <section id="commands" className="my-16 sm:my-24">
           <div className="nb-panel p-8 sm:p-10 rounded-2xl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
@@ -951,7 +926,6 @@ export default function Home() {
                 </p>
               </div>
 
-              {/* Filter Pills */}
               <div className="flex items-center gap-1.5 p-1 rounded-lg bg-[#fdf6e9] border-2 border-[#0a0a0a] text-xs">
                 {["All", "Finance", "Fintech", "Workout", "System"].map((cat) => (
                   <button
@@ -1004,7 +978,6 @@ export default function Home() {
           </div>
         </section>
 
-        {/* CRAFTED FOOTER */}
         <footer className="mt-20 pt-8 border-t-[3px] border-[#0a0a0a] text-xs text-[#0a0a0a]/70 flex flex-col sm:flex-row items-center justify-between gap-4 font-bold">
           <div className="flex items-center gap-2">
             <span>Built with Next.js, Vercel AI SDK &amp; Claude</span>

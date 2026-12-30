@@ -107,7 +107,6 @@ export async function POST(req: NextRequest) {
     let emailAddress: string | undefined;
     let historyId: string | undefined;
 
-    // Handle Google Cloud Pub/Sub push notification payload
     if (body?.message?.data) {
       try {
         const decoded = Buffer.from(body.message.data, "base64").toString("utf-8");

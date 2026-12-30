@@ -119,7 +119,6 @@ export async function POST(request: Request) {
       return Response.json({ ok: true });
     }
 
-    // 1. Route Callback Queries
     if (update.callback_query?.data) {
       await dispatchCallback({
         callbackId: update.callback_query.id,
@@ -142,10 +141,8 @@ export async function POST(request: Request) {
     const chatId = message.chat.id;
     currentChatId = chatId;
 
-    // Send typing action immediately for instant visual feedback
     sendTelegramChatAction(chatId, "typing").catch(() => {});
 
-    // 2. Handle Photo & Album Uploads
     if (message.photo?.length) {
       const largestPhoto = message.photo[message.photo.length - 1];
       const photoCaption = message.caption?.trim() ?? "";
@@ -237,7 +234,6 @@ export async function POST(request: Request) {
         return Response.json({ ok: true });
       }
 
-      // Single photo
       const handled = await processAssistantImages({
         chatId,
         userId: message.from.id,
@@ -254,7 +250,6 @@ export async function POST(request: Request) {
     let text = (message.text || message.caption)?.trim() ?? "";
     let inputMode: InputMode = "text";
 
-    // 2.5 Handle Voice Notes & Audio Memos
     if (!text && (message.voice || message.audio)) {
       const audioObj = message.voice || message.audio;
       if (audioObj) {
