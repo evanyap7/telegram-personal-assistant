@@ -14,7 +14,7 @@
  * crashed attempt and can be re-claimed. GitHub is the last guard against a double merge.
  *
  * Every string from the payload or a note is untrusted: messages are sent as plain text (no
- * parse mode, like guest mode) with control and format characters stripped.
+ * parse mode) with control and format characters stripped.
  */
 
 import crypto from "node:crypto";
@@ -225,8 +225,6 @@ function json(body: Record<string, unknown>, status = 200): Response {
   return Response.json(body, { status });
 }
 
-// ---------------------------------------------------------------- message copy
-
 function draftKeyboard(d: Draft): DraftMarkup {
   const second: Array<{ text: string; callback_data: string } | { text: string; url: string }> = [
     { text: "Edit", callback_data: `pd:e:${d.id}` },
@@ -314,8 +312,6 @@ const COPY = {
   regenLimit: `Regeneration limit reached (${MAX_REGENERATIONS} of ${MAX_REGENERATIONS}). Approve or reject this draft as it is.`,
 };
 
-// ---------------------------------------------------------------- intake
-
 /** POST /api/portfolio-draft. Order: config, size, signature, JSON, validation, then storage. */
 export async function handleDraftIntake(request: Request, deps: DraftDeps): Promise<Response> {
   if (!deps.secret || !deps.ownerId || !deps.portfolioRepo) {
@@ -379,8 +375,6 @@ export async function handleDraftIntake(request: Request, deps: DraftDeps): Prom
   log("portfolio_draft.received", { id: draft.id, kind: draft.kind, regen: draft.regen });
   return json({ ok: true, id: draft.id });
 }
-
-// ---------------------------------------------------------------- buttons
 
 function pastExpiry(d: Draft, now: number): boolean {
   const t = Date.parse(d.expiresAt);
@@ -615,8 +609,6 @@ export async function handleDraftNote(
   );
 }
 
-// ---------------------------------------------------------------- cron
-
 /**
  * Daily: re-ping once at 6 days, expire at 7 (status expired, PR left open). A regenerating
  * draft whose new version never arrived gets the same treatment, with its own wording.
@@ -682,8 +674,6 @@ export async function runDraftExpiryPass(deps: DraftDeps): Promise<{ repinged: n
   }
   return { repinged, expired };
 }
-
-// ---------------------------------------------------------------- production wiring
 
 /** Reads env; throws if TELEGRAM_ALLOWED_USER_ID or PORTFOLIO_REPO is missing. */
 export function createDefaultDraftDeps(): DraftDeps {

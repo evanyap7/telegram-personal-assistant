@@ -1,12 +1,12 @@
 import type { InputMode } from "@/lib/agent/input-mode";
 import type { TelegramUpdate } from "@/lib/telegram-types";
 
-// Kept free of runtime imports so the app runner and offline tests can load it
+// Kept free of runtime imports so offline tests can load it
 // without pulling in the whole EGO pipeline. Re-exported from ego-pipeline.ts.
 
 type TelegramMessage = NonNullable<TelegramUpdate["message"]>;
 
-/** One EGO turn, independent of the surface (Telegram webhook or the app) it came from. */
+/** One EGO turn, independent of the surface it came from. */
 export interface EgoTurn {
   chatId: number;
   userId: number;
