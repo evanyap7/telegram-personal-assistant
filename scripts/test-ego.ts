@@ -42,8 +42,6 @@ function section(name: string, run: () => void | Promise<void>) {
   sections.push({ name, run });
 }
 
-// ---- sections ----
-
 section("spoken input note applies only to voice", () => {
   assert.equal(spokenInputNote("voice"), SPOKEN_INPUT_NOTE);
   assert.equal(spokenInputNote("text"), "");
@@ -245,17 +243,14 @@ section("new convergence tools validate and dispatch properly", async () => {
   const { deps, calls } = makeDeps();
   const tools = buildEgoTools(deps);
 
-  // 5. sync_transactions
   const r5 = await runTool(tools, "sync_transactions", {});
   assert.equal(r5.ok, true);
   assert.equal(calls.dispatched.pop()?.action, "sync_transactions");
 
-  // 6. credits_view
   const r6 = await runTool(tools, "credits_view", {});
   assert.equal(r6.ok, true);
   assert.equal(calls.dispatched.pop()?.action, "credits_view");
 
-  // 7. daily_briefing
   const r7 = await runTool(tools, "daily_briefing", { type: "morning" });
   assert.equal(r7.ok, true);
   assert.equal(calls.dispatched.pop()?.action, "daily_briefing");
@@ -551,8 +546,6 @@ section("routing eval fixtures only expect tools that exist", () => {
   assert.ok(EGO_EVAL_CASES.some((c) => c.workoutActive), "include an active-workout case");
 });
 
-// ---- final-review fix pass ----
-
 section("finance add converts non-SGD amounts to SGD and notes it (ledger is SGD)", async () => {
   const added: Array<Record<string, unknown>> = [];
   const deps = {
@@ -669,7 +662,6 @@ section("finance prompt tells the agent to relay conversion notices and budget a
   assert.match(p, /conversionNotice/);
 });
 
-// ---- runner ----
 async function main() {
   console.log("\n  🧠 EGO Orchestrator Tests\n");
   for (const s of sections) {

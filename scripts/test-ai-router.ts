@@ -46,8 +46,6 @@ const status = (start: number | null, spent: number): BalanceStatus => ({
 });
 const ALL = { anthropic: true, gemini: true };
 
-// ---- sections ----
-
 section("remaining balance and fraction", () => {
   assert.equal(remainingUsd(status(25, 5)), 20);
   assert.equal(remainingUsd(status(null, 5)), null);
@@ -610,7 +608,6 @@ section("Gemini appears only in the voice and routing files", () => {
   assert.deepEqual(offenders, [], "Gemini is only for voice transcription; everything else uses Claude");
 });
 
-// ---- runner ----
 async function main() {
   console.log("\n  🧠 AI Router Tests\n");
   for (const s of sections) {

@@ -34,14 +34,12 @@ async function runTests() {
   console.log("  Unit Tests: Currency Conversion & CSV Export");
   console.log("=======================================================\n");
 
-  // Test 1: isSgd helper
   {
     assert(isSgd("SGD") === true, "SGD recognized as SGD");
     assert(isSgd("sgd") === true, "Lowercase sgd recognized as SGD");
     assert(isSgd("USD") === false, "USD recognized as foreign currency");
   }
 
-  // Test 2: SGD Conversion Pass-Through
   {
     const res = await convertCurrencyToSgd(50, "SGD");
     assert(res.sgdAmount === 50, "SGD pass-through returns exact amount");
@@ -51,7 +49,6 @@ async function runTests() {
     assert(fmt === "$50.00 SGD", "Formats SGD amount directly");
   }
 
-  // Test 3: Foreign Currency Conversion (USD, JPY)
   {
     const usdRes = await convertCurrencyToSgd(100, "USD");
     assert(usdRes.sgdAmount > 100, "100 USD converts to > 100 SGD");
@@ -64,14 +61,12 @@ async function runTests() {
     assert(jpyRes.sgdAmount > 0 && jpyRes.sgdAmount < 200, "10000 JPY converts to reasonable SGD range");
   }
 
-  // Test 4: Unknown Currency Fallback
   {
     const unkRes = await convertCurrencyToSgd(75, "XYZ");
     assert(unkRes.sgdAmount === 75, "Unknown currency defaults to 1:1");
     assert(unkRes.isEstimated === true, "Unknown currency flagged as estimated");
   }
 
-  // Test 5: escapeCsvField
   {
     assert(escapeCsvField("Simple") === "Simple", "Plain string not quoted");
     assert(escapeCsvField("Hello, World") === '"Hello, World"', "String with comma is wrapped in quotes");
@@ -79,7 +74,6 @@ async function runTests() {
     assert(escapeCsvField("Line1\nLine2") === '"Line1\nLine2"', "Newlines wrapped in quotes");
   }
 
-  // Test 6: buildCsvFromTransactions
   {
     const mockTxns: FinanceTransaction[] = [
       {

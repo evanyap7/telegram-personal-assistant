@@ -41,7 +41,6 @@ const logged = (exercise: string, setNumber: number) => ({ exercise, setNumber, 
 function run() {
   console.log("\n  🏋️ Guided PH3 Workout Session Tests\n");
 
-  // Set parsing
   const accepted: Array<[string, number, number]> = [
     ["100 x 5", 100, 5],
     ["100x5", 100, 5],
@@ -68,7 +67,6 @@ function run() {
   }
   console.log("  ✅ set parsing");
 
-  // End / start phrases
   for (const t of ["end workout", "End", "stop", "cancel workout", "/endworkout", "finish workout", "I'm done", "im done.", "quit"]) {
     assert.ok(isEndWorkoutCommand(t), `end: ${t}`);
   }
@@ -297,12 +295,10 @@ function run() {
   assert.equal(parseWorkoutDayCommand("next day?")?.kind, "next");
   console.log("  ✅ question marks, pound cap, trailing punctuation");
 
-  // Target formatting
   assert.equal(describeTarget({ setNumber: 1, weight: "  95.0 ".trim(), reps: "x9", weightCell: "C10", repsCell: "D10" }), "95kg × 9");
   assert.equal(describeTarget({ setNumber: 1, weight: "", reps: "x6-8", weightCell: "C15", repsCell: "D15" }), "6-8 reps");
   console.log("  ✅ target formatting");
 
-  // Sheet mapping helpers
   assert.equal(columnToA1(0), "A");
   assert.equal(columnToA1(2), "C");
   assert.equal(columnToA1(15), "P");
@@ -372,7 +368,6 @@ function run() {
   }
   console.log("  ✅ week/day and restart commands");
 
-  // Coaching lines
   assert.deepEqual(parseRepTarget("x9"), { min: 9, max: 9, amrap: false });
   assert.deepEqual(parseRepTarget("x6-8"), { min: 6, max: 8, amrap: false });
   assert.deepEqual(parseRepTarget("AMRAP"), { min: 0, max: 0, amrap: true });
@@ -431,7 +426,6 @@ function run() {
   assert.equal(parsedTimer.dueAt, 1700000000000);
   assert.equal(REST_TIMER_LOOKAHEAD_MS, 5_000, "lookahead capped at 5s to avoid cron timeouts");
 
-  // Workout session parsing
   assert.equal(parseWorkoutSession(null), null);
   assert.equal(parseWorkoutSession("bad"), null);
   assert.equal(parseWorkoutSession(JSON.stringify({ day: "none" })), null);
@@ -442,7 +436,6 @@ function run() {
   assert.equal(parsedSession.day, 1);
   console.log("  ✅ rest timer settings");
 
-  // Plan edits
   const withNames = { ...plan, day: 4 };
   const swapped = applyEdits(withNames, [{ kind: "swap", from: "row", to: "Preacher Curl" }]);
   assert.deepEqual(swapped.exercises.map((e) => e.exercise), ["Bench", "Preacher Curl"], "swap renames, case-insensitive");

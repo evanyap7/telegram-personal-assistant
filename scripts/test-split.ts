@@ -30,7 +30,6 @@ function runTests() {
   console.log("  Unit Tests: Bill Splitting & IOU Calculations");
   console.log("=======================================================\n");
 
-  // Test 1: Even 3-way split
   {
     const res = calculateBillSplit({
       total: 30,
@@ -45,7 +44,7 @@ function runTests() {
     assert(Math.abs(sum - 30) < 0.0001, "Sum of shares exactly equals 30");
   }
 
-  // Test 2: Penny remainder allocation ($10 split 3 ways)
+  // Penny remainder: $10 split 3 ways
   {
     const res = calculateBillSplit({
       total: 10,
@@ -59,7 +58,6 @@ function runTests() {
     assert(Math.abs(sum - 10) < 0.0001, "Sum of shares exactly equals 10 without rounding loss");
   }
 
-  // Test 3: Subtotal with Tax & Tip
   {
     const res = calculateBillSplit({
       subtotal: 100,
@@ -75,7 +73,6 @@ function runTests() {
     assert(res.shares[1].amount === 59.5, "Bob pays half ($59.50)");
   }
 
-  // Test 4: formatSplitBillMessage formatting
   {
     const res = calculateBillSplit({
       total: 50,
@@ -88,7 +85,6 @@ function runTests() {
     assert(msg.includes("Bob"), "Includes Bob in breakdown");
   }
 
-  // Test 5: formatIOUSummaryMessage with balances
   {
     const emptySummary: IOUSummary = {
       totalOwedToMe: 0,
