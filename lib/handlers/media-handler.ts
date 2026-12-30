@@ -83,7 +83,6 @@ export async function processAssistantImages(input: {
     return true;
   }
 
-  // Autonomous Single Finance Logging
   if (imageIntent.action === "finance_from_image") {
     const transaction = await addTransaction({
       type: imageIntent.type,
@@ -123,7 +122,6 @@ export async function processAssistantImages(input: {
     return true;
   }
 
-  // Autonomous Batch Finance Logging
   if (imageIntent.action === "finance_batch_from_image") {
     if (!imageIntent.transactions.length) {
       await sendTelegramMessage(chatId, "I could not find any clear transactions in the image(s).");
@@ -167,7 +165,6 @@ export async function processAssistantImages(input: {
     return true;
   }
 
-  // Recurring subscriptions from Image
   if (imageIntent.action === "subscriptions_from_image") {
     const sgToday = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Singapore" });
     const existing = await listRecurringSchedules({ type: "subscription" });

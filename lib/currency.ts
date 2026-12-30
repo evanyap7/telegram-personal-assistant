@@ -78,16 +78,10 @@ async function fetchLiveSgdRates(): Promise<Record<string, number> | null> {
   return null;
 }
 
-/**
- * Checks if a currency code is SGD.
- */
 export function isSgd(currency: string): boolean {
   return currency.trim().toUpperCase() === "SGD";
 }
 
-/**
- * Converts any supported currency amount to Singapore Dollars (SGD).
- */
 export async function convertCurrencyToSgd(
   amount: number,
   fromCurrency: string
@@ -130,9 +124,6 @@ export async function convertCurrencyToSgd(
   };
 }
 
-/**
- * Formats a currency conversion result into a user-friendly string.
- */
 export function formatCurrencyConversion(res: CurrencyConversionResult): string {
   if (res.originalCurrency === "SGD") {
     return `$${res.sgdAmount.toFixed(2)} SGD`;
@@ -141,9 +132,6 @@ export function formatCurrencyConversion(res: CurrencyConversionResult): string 
   return `${res.originalAmount.toFixed(2)} ${res.originalCurrency} ➔ *$${res.sgdAmount.toFixed(2)} SGD*${estNote}`;
 }
 
-/**
- * Returns list of popular supported currencies.
- */
 export function getSupportedCurrencies(): string[] {
   return Object.keys(FALLBACK_RATES_TO_SGD);
 }

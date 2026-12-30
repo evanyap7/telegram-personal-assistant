@@ -7,7 +7,6 @@ function detectImageMediaType(
     return contentTypeHeader.split(";")[0].trim();
   }
 
-  // Check magic bytes
   if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
     return "image/jpeg";
   }
@@ -36,7 +35,6 @@ function detectImageMediaType(
     return "image/webp";
   }
 
-  // Check file path extension
   const lowerPath = filePath.toLowerCase();
   if (lowerPath.endsWith(".png")) return "image/png";
   if (lowerPath.endsWith(".webp")) return "image/webp";

@@ -66,13 +66,9 @@ function extractCleanMessageText(payload: MessagePayloadPart | null | undefined)
   let raw = collectText(payload);
   if (!raw.trim()) return "";
 
-  // 1. Remove <style>...</style> blocks and contents
   raw = raw.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, " ");
-  // 2. Remove <script>...</script> blocks and contents
   raw = raw.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, " ");
-  // 3. Remove all other HTML tags
   raw = raw.replace(/<[^>]+>/g, " ");
-  // 4. Decode HTML entities
   raw = raw
     .replace(/&nbsp;/g, " ")
     .replace(/&#39;/g, "'")
@@ -81,7 +77,6 @@ function extractCleanMessageText(payload: MessagePayloadPart | null | undefined)
     .replace(/&rdquo;/g, '"')
     .replace(/&amp;/g, "&");
 
-  // 5. Normalize whitespace
   return raw.replace(/\s+/g, " ").trim();
 }
 
@@ -523,9 +518,8 @@ Output ONLY the category name.`;
 
 /**
  * Builds the exact system prompt used by the AI receipt-parsing fallback.
- * Extracted into its own function (pure refactor, no behavior change) so
- * benchmarking / eval scripts can reuse the real production prompt instead
- * of duplicating it. See scripts/bench/parallel-vs-sequential.ts.
+ * Exported so benchmarking / eval scripts can reuse the real production prompt
+ * instead of duplicating it. See scripts/bench/parallel-vs-sequential.ts.
  */
 export function buildEmailParsingSystemPrompt(): string {
   return `You are an expert Singapore transaction receipt and invoice parser.
@@ -790,7 +784,6 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             return null;
           }
 
-          // Add to Google Sheets
           const result = await addTransaction({
             type,
             amount,
@@ -800,7 +793,6 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             transactionTimestamp: dateObj,
           });
 
-          // Mark as completed in UpdateLog
           await markExternalIdProcessed(
             externalId,
             `${paymentMethod} ${type}: ${currency} ${amount} at ${merchant} (Txn: ${result.transactionId})`

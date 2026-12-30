@@ -48,7 +48,6 @@ export async function parseWorkoutText(
   routine: string;
   sets: WorkoutSet[];
 }> {
-  // Infer location from text if mentioned
   const lower = text.toLowerCase();
   let location: GymLocation = inferredLocation || "school";
   if (lower.includes("csc") || lower.includes("civil service")) {
@@ -57,7 +56,6 @@ export async function parseWorkoutText(
     location = "school";
   }
 
-  // Detect week number
   const weekMatch = text.match(/week\s+(\d+)/i);
   const week = weekMatch ? parseInt(weekMatch[1], 10) : undefined;
 
@@ -174,7 +172,6 @@ export async function handleWorkoutStartAction(params: {
     return;
   }
 
-  // Fetch past sets for this location to build science-backed targets
   const pastSets = await getRecentWorkoutSetsByLocation(location);
   const plan = buildWorkoutPlanForLocation({
     location,
@@ -255,7 +252,6 @@ export async function handleWorkoutLogAction(params: {
 
   const { rowIds, totalVolumeKg } = await logWorkoutSession(session);
 
-  // Register undo token
   const undoToken = await registerUndoAction(userId, {
     type: "workout_logged",
     description: `${parsed.sets.length} sets @ ${parsed.location}`,
@@ -265,7 +261,6 @@ export async function handleWorkoutLogAction(params: {
   const locationBadge = parsed.location === "csc" ? "🏛️ CSC Gym" : "🏫 School Gym";
   const weekBadge = parsed.week ? ` • Week ${parsed.week}` : "";
 
-  // Group top sets for neat summary
   const exerciseSummary: Record<string, string[]> = {};
   for (const s of parsed.sets) {
     if (!exerciseSummary[s.exercise]) {
@@ -299,9 +294,6 @@ export async function handleWorkoutLogAction(params: {
   );
 }
 
-/**
- * Triggered by /gym or /workout to view stats
- */
 export async function handleWorkoutViewAction(params: {
   chatId: number;
 }): Promise<void> {

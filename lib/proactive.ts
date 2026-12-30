@@ -104,10 +104,6 @@ function budgetLines(
   ];
 }
 
-// ---------------------------------------------------------------------------
-// Morning Brief: today's training + budget pacing
-// ---------------------------------------------------------------------------
-
 export interface MorningBriefData {
   training: TrainingPreview | null;
   budgetStatus: MonthlyBudgetStatus;
@@ -161,10 +157,6 @@ export async function sendMorningBrief(chatId?: number): Promise<string> {
   await sendTelegramMessage(targetChatId, text);
   return text;
 }
-
-// ---------------------------------------------------------------------------
-// Evening Recap: today's spend + budget left
-// ---------------------------------------------------------------------------
 
 export interface EveningRecapData {
   financeSummary: FinanceSummary;
@@ -223,10 +215,6 @@ export async function sendEveningRecap(chatId?: number): Promise<string> {
   await sendTelegramMessage(targetChatId, text);
   return text;
 }
-
-// ---------------------------------------------------------------------------
-// Sunday / Weekly Spending Report
-// ---------------------------------------------------------------------------
 
 export interface WeeklyReportData {
   thisWeekExpenses: number;

@@ -35,15 +35,12 @@ function splitIntoTelegramChunks(text: string, maxLength = TELEGRAM_MAX_LENGTH):
     // Try finding double newline first (paragraph boundary)
     let splitIdx = remaining.lastIndexOf("\n\n", maxLength);
     if (splitIdx === -1 || splitIdx < maxLength * 0.4) {
-      // Try single newline
       splitIdx = remaining.lastIndexOf("\n", maxLength);
     }
     if (splitIdx === -1 || splitIdx < maxLength * 0.4) {
-      // Try space
       splitIdx = remaining.lastIndexOf(" ", maxLength);
     }
     if (splitIdx === -1) {
-      // Hard split
       splitIdx = maxLength;
     }
 

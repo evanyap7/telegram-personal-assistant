@@ -105,7 +105,6 @@ export function resolveTransactionDateObj(input: TransactionInput): Date {
     return baseDate;
   }
 
-  // Parse the customDate cleanly using parseSingaporeDate
   const parsedCustom = parseSingaporeDate(customDate);
   if (!Number.isNaN(parsedCustom.getTime())) {
     // Retain the time-of-day from baseDate
@@ -271,7 +270,6 @@ export async function ensureMonthlyTransactionsSheet(
   const spreadsheetId = getSpreadsheetId();
   const insertIndex = titles.some((t) => t.includes("Dashboard")) ? 1 : 0;
 
-  // Create sheet with frozen row 1, 1000 rows, 26 columns
   const addSheetRes = await withExponentialBackoff(() =>
     sheets.spreadsheets.batchUpdate({
       spreadsheetId,
@@ -297,7 +295,6 @@ export async function ensureMonthlyTransactionsSheet(
 
   const newSheetId = addSheetRes.data.replies?.[0]?.addSheet?.properties?.sheetId;
 
-  // Populate Row 1 headers & Row 2 Total Expenditure formula
   await withExponentialBackoff(() =>
     sheets.spreadsheets.values.update({
       spreadsheetId,
@@ -334,7 +331,6 @@ export async function ensureMonthlyTransactionsSheet(
     })
   );
 
-  // Apply styling: Bold headers, red large formula cell, custom column widths
   if (newSheetId !== undefined && newSheetId !== null) {
     const colWidths = [278, 169, 57, 57, 66, 65, 150, 100, 100, 133];
     await withExponentialBackoff(() =>
@@ -342,7 +338,6 @@ export async function ensureMonthlyTransactionsSheet(
         spreadsheetId,
         requestBody: {
           requests: [
-            // Bold row 1
             {
               repeatCell: {
                 range: {
@@ -381,7 +376,6 @@ export async function ensureMonthlyTransactionsSheet(
                 fields: "userEnteredFormat.textFormat(fontSize,foregroundColor)",
               },
             },
-            // Column widths
             ...colWidths.map((pixelSize, idx) => ({
               updateDimensionProperties: {
                 range: {
@@ -404,7 +398,6 @@ export async function ensureMonthlyTransactionsSheet(
     knownSheetNamesCache.add(sheetName);
   }
 
-  // Automatically sync dashboard month selector & history rows for the new month
   await syncDashboardMonthSelector().catch((err) => {
     console.warn("Could not sync dashboard for new month:", err);
   });
@@ -424,7 +417,6 @@ export async function syncDashboardMonthSelector(): Promise<void> {
   const sheets = getSheetsClient();
   const spreadsheetId = getSpreadsheetId();
 
-  // Find all 2026+ month transaction sheets
   const txnSheets = titles.filter(isTransactionSheetTitle).filter((t) => {
     const d = parseMonthYearFromTitle(t);
     return d.getUTCFullYear() >= 2026;
@@ -447,7 +439,6 @@ export async function syncDashboardMonthSelector(): Promise<void> {
   const dashboardSheetId = dashSheet?.properties?.sheetId;
   if (dashboardSheetId === undefined || dashboardSheetId === null) return;
 
-  // 1. Ensure L2 data validation includes "Auto (Current)" and all active months
   const dropdownValues = ["Auto (Current)", ...sortedDesc];
   await withExponentialBackoff(() =>
     sheets.spreadsheets.batchUpdate({
@@ -478,7 +469,6 @@ export async function syncDashboardMonthSelector(): Promise<void> {
     })
   );
 
-  // 2. Ensure M2 formula has dynamic fallback to current month
   const m2Formula =
     '=IF(OR(ISBLANK($L$2), $L$2="", $L$2="Auto (Current)", $L$2="Current Month"), TEXT(TODAY(), "mmm yyyy"), IF(ISNUMBER($L$2), TEXT($L$2, "mmm yyyy"), TO_TEXT($L$2)))';
   await withExponentialBackoff(() =>
@@ -490,7 +480,7 @@ export async function syncDashboardMonthSelector(): Promise<void> {
     })
   );
 
-  // 3. Sync the "MONTHLY BUDGET TRACKING & HISTORY" table (Rows 33+)
+  // Sync the "MONTHLY BUDGET TRACKING & HISTORY" table (Rows 33+)
   const historyRes = await withExponentialBackoff(() =>
     sheets.spreadsheets.values.get({
       spreadsheetId,
@@ -683,7 +673,6 @@ export async function addTransactionsBatch(
       })
     );
 
-    // Compute updated budget status for this sheet
     try {
       const addedExpense = rows.reduce(
         (sum, row) => (row[2] === "expense" ? sum + (Number(row[3]) || 0) : sum),
@@ -1653,7 +1642,6 @@ export function parseSwipeReplyTransactionUpdate(
 
   if (!item) return null;
 
-  // Infer category if item implies it
   let category: string | undefined = undefined;
   const itemLower = item.toLowerCase();
   if (

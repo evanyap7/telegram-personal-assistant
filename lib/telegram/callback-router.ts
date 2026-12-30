@@ -51,7 +51,6 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
   const parts = input.callbackData.split(":");
   const action = parts[0];
 
-  // 1. Check registry callbacks (undo, gym_loc, recurring, iou)
   const handledByRegistry = await defaultRegistry.dispatchCallback({
     callbackId: input.callbackId,
     callbackData: input.callbackData,
@@ -67,7 +66,6 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
     return;
   }
 
-  // 2. Menu navigation
   if (action === "menu") {
     const subAction = parts[1] || "home";
 
@@ -135,13 +133,11 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
       return;
     }
 
-    // Other menu actions
     await answerTelegramCallback(input.callbackId);
     await markUpdateCompleted(input.updateId, `menu_${subAction}`);
     return;
   }
 
-  // 3. Finance Delete
   if (action === "finance_delete_yes" || action === "finance_delete_no") {
     const token = parts[1];
     if (action === "finance_delete_no") {
@@ -168,7 +164,6 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
     return;
   }
 
-  // 4. Finance disambiguation select
   if (action === "finance_select") {
     const selectionToken = parts[1];
     const selectedIndex = Number(parts[2]);
@@ -220,7 +215,6 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
     return;
   }
 
-  // 5. Apple Wallet Callbacks
   if (action === "wallet_undo") {
     const transactionId = parts[1];
     if (transactionId) {
@@ -275,7 +269,6 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
     return;
   }
 
-  // Workout live session actions
   if (action === "workout") {
     const subAction = parts[1];
 

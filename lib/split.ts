@@ -160,9 +160,6 @@ export function calculateBillSplit(params: {
   };
 }
 
-/**
- * Records one or more IOUs in Google Sheets.
- */
 export async function recordIOUs(inputs: AddIOUInput[]): Promise<IOURecord[]> {
   if (inputs.length === 0) return [];
   await ensureIOUsSheetExists();
@@ -218,9 +215,6 @@ export async function recordIOUs(inputs: AddIOUInput[]): Promise<IOURecord[]> {
   return records;
 }
 
-/**
- * Lists IOUs matching given filter criteria.
- */
 export async function listIOUs(filter?: {
   status?: "unsettled" | "settled" | "all";
   person?: string;
@@ -287,17 +281,11 @@ export async function listIOUs(filter?: {
   return records;
 }
 
-/**
- * Retrieves a single IOU record by ID.
- */
 export async function getIOUById(iouId: string): Promise<IOURecord | null> {
   const all = await listIOUs({ status: "all" });
   return all.find((item) => item.iouId === iouId) || null;
 }
 
-/**
- * Marks an IOU as settled.
- */
 export async function settleIOU(iouId: string): Promise<IOURecord | null> {
   await ensureIOUsSheetExists();
   const sheets = getSheetsClient();
@@ -379,9 +367,6 @@ export async function getIOUSummary(): Promise<IOUSummary> {
   };
 }
 
-/**
- * Formats bill split result into a Telegram-friendly message.
- */
 export function formatSplitBillMessage(result: BillSplitResult, description?: string): string {
   const lines: string[] = [
     `🧾 *Bill Split Summary*`,
@@ -402,9 +387,6 @@ export function formatSplitBillMessage(result: BillSplitResult, description?: st
   return lines.filter(Boolean).join("\n");
 }
 
-/**
- * Formats unsettled IOU balances into a Telegram-friendly summary.
- */
 export function formatIOUSummaryMessage(summary: IOUSummary): string {
   if (summary.records.length === 0) {
     return "🎉 All settled! Nobody owes you money, and you don't owe anyone.";

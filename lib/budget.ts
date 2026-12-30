@@ -349,7 +349,6 @@ export async function getMonthlyBudgetStatus(
   else if (crossed(80)) thresholdCrossed = 80;
   else if (crossed(50)) thresholdCrossed = 50;
 
-  // Compute category caps status
   const categoryCaps: CategoryCapStatus[] = [];
   const categoryCapAlerts: string[] = [];
 
