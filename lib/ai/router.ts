@@ -181,8 +181,6 @@ export function createRouter(deps: RouterDeps) {
   return { withModelFallback, runText, generateTextRouted, recordModelUsage };
 }
 
-// ---- default wiring ----
-
 function makeModel(c: Candidate): LanguageModel {
   switch (c.provider) {
     case "gemini":

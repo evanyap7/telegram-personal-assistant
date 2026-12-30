@@ -149,7 +149,6 @@ export async function withExponentialBackoff<T>(
         throw error;
       }
 
-      // Add random jitter
       const jitter = Math.random() * 200;
       const sleepTime = Math.min(delay + jitter, maxDelayMs);
       await new Promise((resolve) => setTimeout(resolve, sleepTime));

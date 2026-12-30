@@ -45,7 +45,6 @@ export async function dispatchCommand(
   const { chatId, userId, text } = ctx;
   const lowerText = text.toLowerCase().trim();
 
-  // Menu / Dashboard
   if (
     text === "/start" ||
     text === "/help" ||
@@ -59,19 +58,16 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "menu_dashboard" };
   }
 
-  // AI credit balances and Claude fallback
   if (parseCreditsCommand(text)) {
     await handleCreditsCommand({ chatId, text });
     return { handled: true, completionStatus: "credits" };
   }
 
-  // Workout rest timer settings
   if (parseRestCommand(text)) {
     await handleRestCommand({ chatId, text });
     return { handled: true, completionStatus: "rest_settings" };
   }
 
-  // Set Commands
   if (text === "/setcommands") {
     await setTelegramBotCommands(BOT_COMMANDS);
     await sendTelegramMessage(
@@ -82,7 +78,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "set_commands" };
   }
 
-  // Gym / Workout commands
   if (
     text === "/gym" ||
     text === "/workout" ||
@@ -104,7 +99,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "gym_setup_command" };
   }
 
-  // Finance help & summary
   if (text === "/finance") {
     await sendTelegramMessage(
       chatId,
@@ -150,7 +144,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "finance_summary_command" };
   }
 
-  // Finance recent transactions list
   if (
     text === "/finance_list" ||
     text === "/finance list" ||
@@ -177,7 +170,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "finance_list_command" };
   }
 
-  // Budget
   if (
     text === "/budget" ||
     text.startsWith("/budget ") ||
@@ -194,7 +186,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "budget_command" };
   }
 
-  // Split & Owed
   if (text === "/split" || text.startsWith("/split ")) {
     await handleSplitCommand({ chatId, text });
     return { handled: true, completionStatus: "split_command" };
@@ -205,7 +196,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "owed_command" };
   }
 
-  // Recurring
   if (text === "/recurring" || text.startsWith("/recurring ") || text === "/subscriptions") {
     await handleRecurringCommand({
       chatId,
@@ -214,7 +204,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "recurring_command" };
   }
 
-  // Export monthly transactions as CSV
   if (
     text === "/export" ||
     text.startsWith("/export ") ||
@@ -257,7 +246,6 @@ export async function dispatchCommand(
     return { handled: true, completionStatus: "export_command" };
   }
 
-  // Sync DBS & Grab
   if (text === "/sync" || lowerText === "sync transactions") {
     await sendTelegramMessage(chatId, "🔄 Syncing transactions from Gmail...");
     try {
@@ -270,7 +258,6 @@ export async function dispatchCommand(
     }
   }
 
-  // Undo command
   if (text === "/undo" || lowerText === "undo" || lowerText === "cancel that") {
     const res = await executeLatestUndo(userId);
     await sendTelegramMessage(chatId, res.message);

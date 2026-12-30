@@ -96,9 +96,6 @@ export async function ensureMemorySheetExists(): Promise<void> {
   sheetEnsured = true;
 }
 
-/**
- * Lists all memory items from Google Sheets.
- */
 export async function listAllMemories(): Promise<MemoryRecord[]> {
   await ensureMemorySheetExists();
   const sheets = getSheetsClient();
@@ -145,9 +142,6 @@ export async function listAllMemories(): Promise<MemoryRecord[]> {
   return records;
 }
 
-/**
- * Saves or updates a memory entry in Google Sheets.
- */
 export async function saveMemory(input: SaveMemoryInput): Promise<MemoryRecord> {
   await ensureMemorySheetExists();
   const sheets = getSheetsClient();
@@ -185,7 +179,6 @@ export async function saveMemory(input: SaveMemoryInput): Promise<MemoryRecord> 
   }
 
   if (match) {
-    // Update existing row
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: `${MEMORY_SHEET}!C${match.rowNumber}:G${match.rowNumber}`,
@@ -238,9 +231,6 @@ export async function saveMemory(input: SaveMemoryInput): Promise<MemoryRecord> 
   return newRecord;
 }
 
-/**
- * Gets a memory record by exact key match.
- */
 export async function getMemoryByKey(
   key: string,
   category?: MemoryCategory
@@ -256,9 +246,6 @@ export async function getMemoryByKey(
   );
 }
 
-/**
- * Deletes a memory record by key or memoryId.
- */
 export async function deleteMemory(keyOrId: string): Promise<boolean> {
   await ensureMemorySheetExists();
   const sheets = getSheetsClient();

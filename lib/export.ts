@@ -21,9 +21,6 @@ export function escapeCsvField(field: string): string {
   return field;
 }
 
-/**
- * Builds CSV string and calculates aggregates from transaction records.
- */
 export function buildCsvFromTransactions(
   transactions: FinanceTransaction[],
   targetMonthSheet: string
@@ -79,9 +76,6 @@ export function buildCsvFromTransactions(
   };
 }
 
-/**
- * Exports all finance transactions for a given month as CSV.
- */
 export async function generateMonthlyCsvExport(
   monthArg?: string
 ): Promise<MonthlyCsvExportResult> {

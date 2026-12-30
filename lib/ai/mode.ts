@@ -42,8 +42,6 @@ export function warningLevel(s: BalanceStatus): WarningLevel {
   return 0;
 }
 
-// ---- error classification ----
-
 type ErrorLike = {
   statusCode?: number;
   status?: number;
@@ -90,8 +88,6 @@ export function classifyError(error: unknown): ErrorKind {
   if (status === undefined && NETWORK_WORDS.test(text)) return "transient";
   return "other";
 }
-
-// ---- candidate selection ----
 
 const claude = (modelId: string): Candidate => ({ provider: "anthropic", modelId });
 

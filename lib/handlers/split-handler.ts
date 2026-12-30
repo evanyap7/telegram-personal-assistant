@@ -89,7 +89,6 @@ export async function handleSplitBillAction(params: {
     }
   }
 
-  // Filter debtors (everyone other than "Me")
   const debtors = result.shares.filter(
     (s) => s.name.toLowerCase() !== "me" && s.name.toLowerCase() !== "i"
   );

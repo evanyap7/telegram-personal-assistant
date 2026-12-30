@@ -217,7 +217,6 @@ export async function handleFinanceAddAction(params: {
   if (transaction.budgetStatus?.hasBudget && intent.type === "expense") {
     responseLines.push("", transaction.budgetStatus.formattedNotice);
 
-    // Threshold breach alerts
     if (transaction.budgetStatus.thresholdCrossed === 100) {
       responseLines.push("🚨 Alert: You have exceeded 100% of your monthly budget!");
     } else if (transaction.budgetStatus.thresholdCrossed === 80) {
@@ -228,7 +227,6 @@ export async function handleFinanceAddAction(params: {
       responseLines.push("ℹ️ Note: You have reached 50% of your monthly budget.");
     }
 
-    // Category cap alerts
     if (
       transaction.budgetStatus.categoryCapAlerts &&
       transaction.budgetStatus.categoryCapAlerts.length > 0

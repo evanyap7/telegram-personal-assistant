@@ -119,9 +119,6 @@ export function programDayFromWeekDay(week: number, dayOfWeek: number): number |
   return day >= 1 && day <= 90 ? day : null;
 }
 
-/**
- * Parses and retrieves the workout plan for a specific day from the Google Sheet.
- */
 export async function getDayPlan(day: number, forceRefresh = false): Promise<PH3DayPlan> {
   const cached = planCache.get(day);
   if (!forceRefresh && cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
@@ -148,7 +145,7 @@ export async function getDayPlan(day: number, forceRefresh = false): Promise<PH3
     const cellVal = String(row[info.colOffset] || "").trim();
 
     if (/^Day\s+\d+/i.test(cellVal)) {
-      if (inDay) break; // Reached next day
+      if (inDay) break;
       if (targetDayRegex.test(cellVal)) {
         inDay = true;
         dayTitle = cellVal;
@@ -243,9 +240,6 @@ export async function getUserPH3Progress(): Promise<PH3UserProgress> {
   };
 }
 
-/**
- * Saves updated PH3 progress to persistent Google Sheets memory.
- */
 export async function saveUserPH3Progress(progress: PH3UserProgress): Promise<void> {
   await saveMemory({
     category: "preference",
@@ -275,18 +269,12 @@ export async function setUserPH3Day(day: number): Promise<PH3UserProgress> {
   return updated;
 }
 
-/**
- * Advances user to the next day in the PH3 cycle.
- */
 export async function advanceUserPH3Day(): Promise<PH3UserProgress> {
   const current = await getUserPH3Progress();
   const nextDay = current.currentDay >= 90 ? 1 : current.currentDay + 1;
   return setUserPH3Day(nextDay);
 }
 
-/**
- * Sets the active exercise the user is currently performing.
- */
 export async function setActiveExercise(exercise: string): Promise<PH3UserProgress> {
   const current = await getUserPH3Progress();
   const updated: PH3UserProgress = {
@@ -297,9 +285,6 @@ export async function setActiveExercise(exercise: string): Promise<PH3UserProgre
   return updated;
 }
 
-/**
- * Marks an exercise as completed in today's session.
- */
 export async function markExerciseCompleted(exerciseName: string): Promise<PH3UserProgress> {
   const current = await getUserPH3Progress();
   const normalized = exerciseName.toLowerCase().trim();
@@ -315,9 +300,6 @@ export async function markExerciseCompleted(exerciseName: string): Promise<PH3Us
   return updated;
 }
 
-/**
- * Formats a clean, readable Telegram message displaying today's plan.
- */
 export function formatDayPlanMessage(
   plan: PH3DayPlan,
   completedExercises: string[] = [],

@@ -55,7 +55,6 @@ export async function ensureWorkoutsSheetExists(): Promise<void> {
       },
     });
 
-    // Write header row
     await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: `${WORKOUTS_SHEET}!A1:M1`,
@@ -148,17 +147,14 @@ export async function getRecentWorkoutSetsByLocation(
   const rows = response.data.values ?? [];
   const exerciseMap = new Map<string, WorkoutSet[]>();
 
-  // Filter rows for this location
   const matchingRows = rows.filter(
     (r) => String(r[3] || "").toLowerCase() === location.toLowerCase()
   );
 
-  // Take the most recent session's sets
   if (matchingRows.length === 0) {
     return exerciseMap;
   }
 
-  // Find the latest date/session in matching rows
   const latestDate = matchingRows[matchingRows.length - 1][1];
   const latestSessionRows = matchingRows.filter((r) => r[1] === latestDate);
 
@@ -211,7 +207,6 @@ export async function deleteWorkoutRows(rowIds: string[]): Promise<boolean> {
 
   if (indicesToDelete.length === 0) return false;
 
-  // Batch clear rows
   const ranges = indicesToDelete.map(
     (rowNum) => `${WORKOUTS_SHEET}!A${rowNum}:M${rowNum}`
   );

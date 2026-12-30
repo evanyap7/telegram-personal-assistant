@@ -99,7 +99,6 @@ export async function handleVoiceNoteAction(params: {
 }): Promise<string | null> {
   const { chatId, fileId, mimeType } = params;
 
-  // Immediate visual feedback
   await sendTelegramChatAction(chatId, "record_voice");
   await sendTelegramMessage(chatId, "🎧 Listening to your voice note...");
 

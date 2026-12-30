@@ -105,9 +105,7 @@ export function findNextPending(
   return null;
 }
 
-// ---------------------------------------------------------------------------
 // Pure helpers (unit-tested in scripts/test-workout-session.ts)
-// ---------------------------------------------------------------------------
 
 /**
  * Lowercases a command and smooths over how it was typed: iPhone smart quotes ("let’s"),
@@ -415,9 +413,7 @@ export function buildSetPrompt(plan: PH3DayPlan, exIdx: number, setIdx: number):
   ].join("\n");
 }
 
-// ---------------------------------------------------------------------------
 // Session persistence (Memory sheet: serverless instances share no memory)
-// ---------------------------------------------------------------------------
 
 export function parseWorkoutSession(raw?: string | null): WorkoutSessionState | null {
   if (!raw) return null;
@@ -490,10 +486,6 @@ function savedWhereNote(state: WorkoutSessionState, flushed: number): string {
   if (flushed > 0) parts.push(`${flushed} in the Workouts tab (those cells hold formulas or existing entries)`);
   return parts.length ? `Saved: ${parts.join(", ")}.` : "";
 }
-
-// ---------------------------------------------------------------------------
-// Public entry points
-// ---------------------------------------------------------------------------
 
 export async function startPH3Workout(params: {
   chatId: number;

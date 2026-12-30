@@ -125,7 +125,6 @@ export class HandlerRegistry {
 
 export const defaultRegistry = new HandlerRegistry();
 
-// Initialize default domain handlers
 defaultRegistry
   .registerIntent("finance_add", async (ctx, intent) => {
     await handleFinanceAddAction({

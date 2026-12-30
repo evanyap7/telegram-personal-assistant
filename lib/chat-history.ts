@@ -114,7 +114,6 @@ export function redactForPersistence(text: string): string {
 export async function logChatMessage(entry: ChatHistoryEntry): Promise<void> {
   const timestamp = entry.timestamp || formatSingaporeTimestamp(new Date());
 
-  // Update warm memory cache immediately
   const existing = memoryChatCache.get(entry.userId) || [];
   existing.push({
     timestamp,
@@ -162,7 +161,6 @@ export async function getRecentChatHistory(
   userId: number,
   limit = 10
 ): Promise<FormattedChatTurn[]> {
-  // Check warm cache first
   const cached = memoryChatCache.get(userId);
   if (cached && cached.length >= Math.min(limit, 4)) {
     return cached.slice(-limit);
@@ -199,7 +197,6 @@ export async function getRecentChatHistory(
       }
     }
 
-    // Populate warm memory cache
     memoryChatCache.set(userId, userTurns.slice(-MAX_CACHED_TURNS));
 
     return userTurns.slice(-limit);
