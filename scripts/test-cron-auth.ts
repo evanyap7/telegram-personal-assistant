@@ -28,7 +28,6 @@ function runTests() {
   const originalSecret = process.env.CRON_SECRET;
 
   try {
-    // 1. Unset CRON_SECRET fails closed
     delete process.env.CRON_SECRET;
     assert(
       !isAuthorizedCronRequest("Bearer test-secret"),
@@ -39,10 +38,8 @@ function runTests() {
       "Fails closed when CRON_SECRET is unset (Request object)"
     );
 
-    // Set CRON_SECRET for remaining tests
     process.env.CRON_SECRET = "super-secret-cron-token-12345";
 
-    // 2. String headers
     assert(
       isAuthorizedCronRequest("Bearer super-secret-cron-token-12345"),
       "Valid Bearer header string accepted"
@@ -64,7 +61,6 @@ function runTests() {
       "Undefined header rejected"
     );
 
-    // 3. Request with Authorization header
     const reqWithBearer = new Request("https://example.com/api/cron/test", {
       headers: { authorization: "Bearer super-secret-cron-token-12345" },
     });
@@ -81,7 +77,6 @@ function runTests() {
       "Request with Authorization: <secret> accepted"
     );
 
-    // 4. Request with custom headers
     const reqWithCronSecretHeader = new Request("https://example.com/api/cron/test", {
       headers: { "x-cron-secret": "super-secret-cron-token-12345" },
     });
@@ -98,7 +93,6 @@ function runTests() {
       "Request with x-api-key header accepted"
     );
 
-    // 5. Request with URL query parameters
     const reqWithQuerySecret = new Request(
       "https://example.com/api/cron/test?secret=super-secret-cron-token-12345"
     );
@@ -123,7 +117,6 @@ function runTests() {
       "Request with ?cron_secret=<token> accepted"
     );
 
-    // 6. Request with invalid / missing parameters
     const reqUnauthenticated = new Request("https://example.com/api/cron/test");
     assert(
       !isAuthorizedCronRequest(reqUnauthenticated),

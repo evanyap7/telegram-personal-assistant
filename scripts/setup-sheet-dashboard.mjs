@@ -56,14 +56,12 @@ async function getSheets() {
 export async function setupDashboardSheet() {
   const { sheets, spreadsheetId } = await getSheets();
 
-  // 1. Get spreadsheet metadata
   const meta = await sheets.spreadsheets.get({ spreadsheetId });
   const sheetList = meta.data.sheets ?? [];
   const existingTitles = sheetList.map((s) => s.properties?.title?.trim() ?? "");
 
   console.log("Current sheets:", existingTitles);
 
-  // Helper to parse month and year for chronological sorting
   function parseMonthYear(title) {
     const match = title.match(/([A-Za-z]+)\s+(\d{4})/);
     if (!match) return new Date(0);
@@ -156,7 +154,6 @@ export async function setupDashboardSheet() {
     dashboardSheetId = addRes.data.replies[0].addSheet.properties.sheetId;
   }
 
-  // 2. Set Column Widths and Row Heights
   console.log("Configuring layout dimensions...");
   const colWidths = [
     { index: 0, width: 24 },   // A: Margin
@@ -187,7 +184,6 @@ export async function setupDashboardSheet() {
     },
   }));
 
-  // Row heights
   const rowHeights = [
     { index: 0, height: 16 },  // Row 1: Spacer
     { index: 1, height: 42 },  // Row 2: Banner Top
@@ -222,7 +218,6 @@ export async function setupDashboardSheet() {
     requestBody: { requests: dimensionRequests },
   });
 
-  // 3. Clear existing values and write clean formulas
   console.log("Populating values, formulas, and labels...");
   await sheets.spreadsheets.values.clear({
     spreadsheetId,
@@ -479,7 +474,6 @@ export async function setupDashboardSheet() {
     ],
   ];
 
-  // Dynamically populate Multi-Month Budget Tracking rows
   const historyStartRow = 33;
   sortedMonthSheetsAsc.forEach((m, idx) => {
     const rowNum = historyStartRow + idx;
@@ -496,9 +490,7 @@ export async function setupDashboardSheet() {
     valuesPayload.push(["", m, budgetFormula, spentFormula, varianceFormula, statusFormula]);
   });
 
-  // Empty spacer
   valuesPayload.push([""]);
-  // Footer row
   const footerRowIndex = valuesPayload.length;
   valuesPayload.push([
     "",
@@ -514,7 +506,6 @@ export async function setupDashboardSheet() {
     },
   });
 
-  // 4. Formatting, Colors, Merges, Data Validation
   console.log("Applying UI/UX executive styling and formatting...");
   const stylingRequests = [];
 
@@ -539,7 +530,6 @@ export async function setupDashboardSheet() {
     },
   });
 
-  // Cell Merges
   const merges = [
     // Banner Title (B2:I2)
     { startRowIndex: 1, endRowIndex: 2, startColumnIndex: 1, endColumnIndex: 9 },
@@ -588,7 +578,6 @@ export async function setupDashboardSheet() {
     });
   }
 
-  // --- Background Colors & Borders ---
   // Banner Background (Slate #0F172A): B2:L3
   stylingRequests.push({
     repeatCell: {
@@ -846,7 +835,6 @@ export async function setupDashboardSheet() {
     });
   }
 
-  // Currency number formatting for KPI row 6
   // B6: Total Spent ($#,##0.00)
   stylingRequests.push({
     repeatCell: {
@@ -1317,7 +1305,6 @@ export async function setupDashboardSheet() {
 
   // 5. Add Native Doughnut Chart (Rows 11-21, Cols H:L)
   console.log("Setting up embedded native Doughnut Chart...");
-  // Check if chart already exists
   const updatedMeta = await sheets.spreadsheets.get({ spreadsheetId });
   const dashboardSheet = updatedMeta.data.sheets.find(
     (s) => s.properties.sheetId === dashboardSheetId
@@ -1329,7 +1316,6 @@ export async function setupDashboardSheet() {
     chartRequests.push({ deleteEmbeddedObject: { objectId: c.chartId } });
   }
 
-  // Create new Doughnut Chart
   chartRequests.push({
     addChart: {
       chart: {
@@ -1392,7 +1378,6 @@ export async function setupDashboardSheet() {
   return { success: true, sheetId: dashboardSheetId };
 }
 
-// Auto-run if executed directly
 if (import.meta.url === `file://${process.argv[1]}`) {
   setupDashboardSheet().catch((err) => {
     console.error("Setup failed:", err);

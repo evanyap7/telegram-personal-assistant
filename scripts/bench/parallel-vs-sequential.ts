@@ -5,9 +5,6 @@
  * the exact production prompt) once sequentially and once in parallel over
  * an identical batch of fixture emails.
  *
- * This is what backs a CV claim like "parallel batch execution reduced
- * synchronization latency by X%".
- *
  * Usage:
  *   npx tsx scripts/bench/parallel-vs-sequential.ts
  *

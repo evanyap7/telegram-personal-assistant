@@ -12,7 +12,6 @@ function runWorkoutTests() {
   console.log("  🏋️ Workout & Progressive Overload Engine Tests");
   console.log("=======================================================\n");
 
-  // 1. Estimated 1RM calculation (Epley formula: W * (1 + R / 30))
   console.log("Test 1: Estimated 1RM calculations...");
   const e1rm100x6 = calculateEstimated1RM(100, 6);
   // 100 * (1 + 6/30) = 100 * 1.2 = 120
@@ -23,7 +22,6 @@ function runWorkoutTests() {
   assert.equal(e1rm90x8, 114, "90kg x 8 should equal 114kg 1RM");
   console.log("  ✅ E1RM formula validated.\n");
 
-  // 2. Session Volume (Tonnage)
   console.log("Test 2: Session volume / tonnage calculations...");
   const sampleSets: WorkoutSet[] = [
     { exercise: "Incline Smith", setNumber: 1, weightKg: 100, reps: 5 }, // 500
@@ -35,7 +33,6 @@ function runWorkoutTests() {
   assert.equal(totalVol, 1640, "Total volume should be 1640kg");
   console.log("  ✅ Session tonnage calculated accurately.\n");
 
-  // 3. Double Progression Rules
   console.log("Test 3: Science-backed Double Progression recommendations...");
 
   // Scenario A: Hit top of rep bracket (8 reps on Pec Dec @ 100kg) -> Load increase (+2.5kg)
@@ -77,7 +74,6 @@ function runWorkoutTests() {
   assert.equal(targetPullups.targetRepsMin, 16, "Target should increase to 16 reps");
   console.log(`  ✅ Bodyweight progression: ${targetPullups.progressiveOverloadReason}\n`);
 
-  // 4. Workout Plan Generation for School & CSC
   console.log("Test 4: Workout plan generation for School and CSC...");
   const schoolPlan = buildWorkoutPlanForLocation({ location: "school" });
   assert.equal(schoolPlan.location, "school");

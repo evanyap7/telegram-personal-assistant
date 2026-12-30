@@ -225,8 +225,6 @@ function flatButtons(markup?: DraftMarkup): Array<Record<string, string>> {
   return markup.inline_keyboard.flat() as Array<Record<string, string>>;
 }
 
-// ---------------------------------------------------------------- intake
-
 async function intakeTests() {
   console.log("\n--- Intake: signature, validation, storage, message ---");
 
@@ -476,8 +474,6 @@ async function intakeTests() {
   });
 }
 
-// ---------------------------------------------------------------- store
-
 async function storeTests() {
   console.log("\n--- Store: resolveDraft guard, rows ---");
 
@@ -503,8 +499,6 @@ async function storeTests() {
     assert(JSON.stringify(rowToDraft(broken).claims) === "[]", "unparseable claims read as empty");
   });
 }
-
-// ---------------------------------------------------------------- callbacks
 
 async function seeded(over: Partial<Draft> = {}) {
   const t = makeDeps();
@@ -843,8 +837,6 @@ async function callbackTests() {
   });
 }
 
-// ---------------------------------------------------------------- github
-
 type Call = { url: string; method: string; body?: unknown; auth?: string | null };
 
 type Route = { status: number; body?: unknown };
@@ -1100,8 +1092,6 @@ async function githubTests() {
     assert(threw && f.calls.length === 1, "unknown event type refused without a request");
   });
 }
-
-// ---------------------------------------------------------------- cron
 
 async function cronTests() {
   console.log("\n--- Cron: re-ping at 6 days, expire at 7 ---");

@@ -74,7 +74,6 @@ async function main() {
   process.env.TELEGRAM_WEBHOOK_SECRET = "hook-secret";
   process.env.CRON_SECRET = "cron-secret";
 
-  // --- EGO: unreadable workout store must not read as "no session" ---
   await test("describeWorkoutContext(undefined) says the store is unreadable", () => {
     const text = describeWorkoutContext(undefined);
     assert.match(text, /could not be read/);
@@ -88,7 +87,6 @@ async function main() {
     assert.ok(resolveFailureReply(true));
   });
 
-  // --- Stale "processing" detection ---
   await test("isStaleProcessing: only old processing rows are stale", () => {
     const now = 1_000_000_000;
     const old = now - STALE_PROCESSING_MS - 1;
@@ -100,7 +98,6 @@ async function main() {
     assert.equal(isStaleProcessing({ status: "processing", startedAt: null }, now), false);
   });
 
-  // --- Timing logger and dedupe cap ---
   await test("UPDATE_LOG_CAP is positive and bounded", () => {
     assert.ok(UPDATE_LOG_CAP >= 100 && UPDATE_LOG_CAP <= 2000);
   });
@@ -111,7 +108,6 @@ async function main() {
     assert.equal(res, 42);
   });
 
-  // --- Error reporting ---
   await test("shouldReport throttles the same event inside the cooldown", () => {
     resetReportThrottle();
     assert.equal(shouldReport("a", 0), true);
@@ -144,14 +140,12 @@ async function main() {
     );
   });
 
-  // --- Credential hygiene in persisted chat history ---
   await test("redactForPersistence hides credential-looking text only", () => {
     assert.equal(redactForPersistence("my wifi password is hunter2"), "[redacted: possible credential]");
     assert.equal(redactForPersistence("locker PIN 4821"), "[redacted: possible credential]");
     assert.equal(redactForPersistence("lunch was $12"), "lunch was $12");
   });
 
-  // --- Telegram client: timeout + capped 429 waits ---
   await test("Telegram calls carry an abort signal", async () => {
     await withFetch(ok, async (calls) => {
       await sendTelegramMessage(1, "hi");
