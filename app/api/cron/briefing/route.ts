@@ -18,7 +18,6 @@ export async function GET(req: NextRequest) {
   let type = searchParams.get("type");
 
   if (!type) {
-    // Infer based on current Singapore time
     const now = new Date();
     const sgHour = Number(
       new Intl.DateTimeFormat("en-SG", {
