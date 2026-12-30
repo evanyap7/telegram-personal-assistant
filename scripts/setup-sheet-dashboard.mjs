@@ -1303,7 +1303,7 @@ export async function setupDashboardSheet() {
     requestBody: { requests: stylingRequests },
   });
 
-  // 5. Add Native Doughnut Chart (Rows 11-21, Cols H:L)
+  // Add Native Doughnut Chart (Rows 11-21, Cols H:L)
   console.log("Setting up embedded native Doughnut Chart...");
   const updatedMeta = await sheets.spreadsheets.get({ spreadsheetId });
   const dashboardSheet = updatedMeta.data.sheets.find(
