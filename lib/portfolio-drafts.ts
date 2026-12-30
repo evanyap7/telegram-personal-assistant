@@ -3,7 +3,7 @@
  *
  * Separate from lib/pending-actions.ts (5-minute expiry): a draft lives 7 days in its own
  * `PortfolioDrafts` tab. The memory store is the tested reference; the Sheets store mirrors it
- * and, like lib/guest/store.ts, is read-compare-write (not atomic). GitHub is the final guard
+ * and is read-compare-write (not atomic). GitHub is the final guard
  * against a double merge: the merge is pinned to the head sha the draft message described, and an
  * already-merged PR returns "already".
  *
@@ -184,8 +184,6 @@ export function createMemoryDraftStore(): DraftStore {
   };
 }
 
-// ---------------------------------------------------------------- Google Sheets
-
 // Not unit-tested offline: it needs the Google Sheets API (no network in `npm run check`).
 // The memory store above is the tested reference for these semantics.
 
@@ -300,8 +298,6 @@ function pick(s?: DraftStore): DraftStore {
   defaultStore ??= createSheetsDraftStore();
   return defaultStore;
 }
-
-// ---------------------------------------------------------------- the brief's interface
 
 export async function saveDraft(d: Draft, s?: DraftStore): Promise<void> {
   await pick(s).save(d);
