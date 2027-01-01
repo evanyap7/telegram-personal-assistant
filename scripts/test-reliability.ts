@@ -14,6 +14,7 @@ import { resolveFailureReply } from "../lib/agent/ego-reply";
 import {
   STALE_PROCESSING_MS,
   UPDATE_LOG_CAP,
+  findRecentDuplicateTransaction,
   formatSingaporeTimestamp,
   invalidateSheetCache,
   isStaleProcessing,
@@ -161,6 +162,23 @@ function installFakeSheets(rows: string[][], ledger: string[][] = []) {
       },
     },
   });
+}
+
+/** Makes the next ledger read fail once. Call after installFakeSheets. */
+function installFailingLedgerRead(): { failed: boolean } {
+  const state = { failed: false };
+  const { values } = getSheetsClient().spreadsheets;
+  const get = values.get as unknown as (params: { range: string }) => Promise<unknown>;
+  Object.assign(values, {
+    get: async (params: { range: string }) => {
+      if (!state.failed && params.range.includes(LEDGER_TAB)) {
+        state.failed = true;
+        throw new Error("ledger read failed");
+      }
+      return get(params);
+    },
+  });
+  return state;
 }
 
 async function main() {
@@ -533,20 +551,9 @@ async function main() {
   });
   await test("a retried bank alert logs nothing when the ledger cannot be read", async () => {
     const { rows, ledger } = await failAfterLedgerWrite();
-    const { values } = getSheetsClient().spreadsheets;
-    const get = values.get as unknown as (params: { range: string }) => Promise<unknown>;
-    let readFailed = false;
-    Object.assign(values, {
-      get: async (params: { range: string }) => {
-        if (!readFailed && params.range.includes(LEDGER_TAB)) {
-          readFailed = true;
-          throw new Error("ledger read failed");
-        }
-        return get(params);
-      },
-    });
+    const ledgerRead = installFailingLedgerRead();
     assert.deepEqual(await syncBankAlert(), { logged: 0, cards: 0 });
-    assert.equal(readFailed, true);
+    assert.equal(ledgerRead.failed, true);
     assert.equal(ledger.length, 1);
     assert.equal(rows[0][1], "failed");
   });
@@ -593,6 +600,32 @@ async function main() {
     assert.deepEqual(ledger.map((row) => row[0]), ["txn_wallet"]);
     assert.equal(rows[0][1], "completed");
     assert.match(rows[0][4], /^Skipped duplicate/);
+  });
+  await test("a first attempt logs nothing when the duplicate check cannot read the ledger", async () => {
+    const rows: string[][] = [];
+    const walletTime = formatSingaporeTimestamp(ALERT_RECEIVED_AT - 2 * 60_000);
+    const ledger = [
+      ["txn_wallet", walletTime, "expense", "5", "SGD", "Food", "Toast Box (Apple Pay)", "active", ""],
+    ];
+    installFakeGmail({ get: bankAlert });
+    installFakeSheets(rows, ledger);
+    const ledgerRead = installFailingLedgerRead();
+
+    assert.deepEqual(await syncBankAlert(), { logged: 0, cards: 0 });
+    assert.equal(ledgerRead.failed, true);
+    assert.deepEqual(ledger.map((row) => row[0]), ["txn_wallet"]);
+    assert.deepEqual([rows[0][1], rows[0][4]], ["failed", "ledger read failed"]);
+  });
+  await test("the duplicate check only throws on a failed ledger read when asked to", async () => {
+    installFakeSheets([]);
+    installFailingLedgerRead();
+    assert.equal(await findRecentDuplicateTransaction("Toast Box", 5, "expense"), null);
+
+    installFailingLedgerRead();
+    await assert.rejects(
+      findRecentDuplicateTransaction("Toast Box", 5, "expense", 14, Date.now(), { failOnReadError: true }),
+      /ledger read failed/
+    );
   });
   await test("a payment email with no date is logged at the time it arrived", async () => {
     const { ledger } = await failAfterLedgerWrite();

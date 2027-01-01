@@ -431,6 +431,15 @@ async function main() {
     await markExternalIdAlerted("gmail_r");
     assert.deepEqual(rows, [["gmail_r", "alerted", startedLongAgo, startedJustNow, "boom", "attempt 3/3"]]);
   });
+  await test("alerted never overwrites an email that was resolved meanwhile", async () => {
+    const rows = installFakeUpdateLog([
+      ["gmail_done", "completed", startedLongAgo, startedJustNow, "Not a payment", ""],
+      ["gmail_r", "needs_review", startedLongAgo, startedJustNow, "boom", "attempt 3/3"],
+    ]);
+    await markExternalIdAlerted("gmail_done");
+    await markExternalIdAlerted("gmail_r");
+    assert.deepEqual(rows.map((row) => row[1]), ["completed", "alerted"]);
+  });
   await test("a processed email is not claimed again", async () => {
     installFakeUpdateLog([]);
     assert.equal(await claimExternalId("gmail_done"), true);

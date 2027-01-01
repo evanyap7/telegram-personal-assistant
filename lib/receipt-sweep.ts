@@ -49,7 +49,8 @@ export interface SweepResult {
   timedOut: boolean;
 }
 
-export const SWEEP_BATCH_SIZE = 10;
+/** Emails in a batch run in parallel, so a small batch eases the load on the Sheets read quota. */
+export const SWEEP_BATCH_SIZE = 3;
 /** Checked before each batch, so the route's maxDuration (120s) leaves room for the last one and the alert. */
 export const SWEEP_BUDGET_MS = 60_000;
 export const SWEEP_ALERT_LIMIT = 10;
@@ -110,7 +111,7 @@ export async function runReceiptSweep(
     const metas = await Promise.all(
       review
         .slice(0, SWEEP_ALERT_LIMIT)
-        .map((record) => loadMeta(deps, record.externalId.slice(EMAIL_ID_PREFIX.length)))
+        .map((record) => loadMeta(deps, record))
     );
     const { text, keyboard } = formatSweepAlert(metas, review.length);
 
@@ -125,11 +126,19 @@ export async function runReceiptSweep(
   return { scanned: ids.length, attempted, logged, alerted, unresolved, timedOut };
 }
 
-async function loadMeta(deps: SweepDeps, messageId: string): Promise<SweepEmailMeta> {
+/** Falls back to the record's details, which hold the subject when no amount was found. */
+async function loadMeta(deps: SweepDeps, record: ExternalRecord): Promise<SweepEmailMeta> {
+  const messageId = record.externalId.slice(EMAIL_ID_PREFIX.length);
   try {
     return await deps.getMessageMeta(messageId);
-  } catch {
-    return { messageId, from: "", subject: "(could not load this email)", date: "" };
+  } catch (error) {
+    console.error("sweep.meta_failed", messageId, error);
+    return {
+      messageId,
+      from: "",
+      subject: record.details || "(could not load this email)",
+      date: "",
+    };
   }
 }
 

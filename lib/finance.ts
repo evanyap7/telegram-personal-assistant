@@ -8,6 +8,7 @@ import {
   decideClaim,
   failureStatus,
   formatAttempt,
+  needsOwnerReview,
   parseExternalRecords,
   selectRowsToTrim,
   type EmailClaimStatus,
@@ -705,8 +706,14 @@ export async function addTransactionsBatch(
   return results;
 }
 
+export type LedgerReadOptions = {
+  /** Throw when the ledger cannot be read, instead of treating it as empty. */
+  failOnReadError?: boolean;
+};
+
 export async function listTransactionsFromSheet(
-  sheetName: string
+  sheetName: string,
+  options?: LedgerReadOptions
 ): Promise<FinanceTransaction[]> {
   const sheets = getSheetsClient();
   const spreadsheetId = getSpreadsheetId();
@@ -723,17 +730,19 @@ export async function listTransactionsFromSheet(
     return rows
       .map((row, index) => rowToTransaction(row, index + 2, sheetName))
       .filter((transaction) => transaction.status.toLowerCase() === "active");
-  } catch {
+  } catch (error) {
+    if (options?.failOnReadError) throw error;
     return [];
   }
 }
 
 export async function listRecentTransactions(
   limit = 20,
-  targetSheet?: string
+  targetSheet?: string,
+  options?: LedgerReadOptions
 ): Promise<FinanceTransaction[]> {
   if (targetSheet) {
-    const txns = await listTransactionsFromSheet(targetSheet);
+    const txns = await listTransactionsFromSheet(targetSheet, options);
     return txns.slice(-limit);
   }
 
@@ -747,7 +756,7 @@ export async function listRecentTransactions(
 
   // transactionSheets is sorted newest month first
   for (const sheet of transactionSheets) {
-    const sheetTxns = await listTransactionsFromSheet(sheet);
+    const sheetTxns = await listTransactionsFromSheet(sheet, options);
     if (sheetTxns.length === 0) continue;
 
     if (sheetTxns.length <= remaining) {
@@ -766,18 +775,22 @@ export async function listRecentTransactions(
   return collectedBatches.flat();
 }
 
-/** Finds a matching row within `withinDays` of `referenceTimeMs`, which defaults to now. */
+/**
+ * Finds a matching row within `withinDays` of `referenceTimeMs`, which defaults to now.
+ * A failed ledger read counts as "no duplicate" unless `failOnReadError` is set.
+ */
 export async function findRecentDuplicateTransaction(
   merchant: string,
   amount: number,
   type: "income" | "expense",
   withinDays = 14,
-  referenceTimeMs: number = Date.now()
+  referenceTimeMs: number = Date.now(),
+  options?: LedgerReadOptions
 ): Promise<FinanceTransaction | null> {
   const normalizedMerchant = merchant.trim().toLowerCase();
   if (!normalizedMerchant) return null;
 
-  const transactions = await listRecentTransactions(50);
+  const transactions = await listRecentTransactions(50, undefined, options);
   const windowMs = withinDays * 24 * 60 * 60 * 1000;
 
   for (let i = transactions.length - 1; i >= 0; i--) {
@@ -1572,10 +1585,13 @@ export async function markExternalIdNeedsReview(
   await writeUnresolvedEmail(normId, record, "needs_review", reason);
 }
 
-/** Records that the owner has been told about an email, so it is not reported twice. */
+/**
+ * Records that the owner has been told about an email, so it is not reported twice.
+ * Does nothing if the email was logged or dismissed in the meantime.
+ */
 export async function markExternalIdAlerted(externalId: string): Promise<void> {
   const record = (await getExternalRecords()).get(String(externalId));
-  if (!record) return;
+  if (!record || !needsOwnerReview(record, Date.now())) return;
 
   const sheets = getSheetsClient();
   const spreadsheetId = getSpreadsheetId();

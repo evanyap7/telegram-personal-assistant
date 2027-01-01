@@ -15,6 +15,7 @@ import {
   type ExternalRecord,
 } from "../lib/email-claims";
 import {
+  SWEEP_BATCH_SIZE,
   SWEEP_BUDGET_MS,
   formatSweepAlert,
   parseSweepDismissId,
@@ -55,7 +56,7 @@ function createFake(ids: string[]) {
   function setRecord(
     id: string,
     status: EmailClaimStatus,
-    options: { attempts?: number; ageMs?: number } = {}
+    options: { attempts?: number; ageMs?: number; details?: string } = {}
   ) {
     const externalId = `gmail_${id}`;
     records.set(externalId, {
@@ -63,7 +64,7 @@ function createFake(ids: string[]) {
       rowNumber: records.get(externalId)?.rowNumber ?? records.size + 2,
       status,
       startedAt: clock.now - (options.ageMs ?? 0),
-      details: "",
+      details: options.details ?? "",
       attempts: options.attempts ?? 1,
     });
   }
@@ -115,6 +116,21 @@ const B = "18c2f0aa11bb22c2";
 const C = "18c2f0aa11bb22c3";
 const D = "18c2f0aa11bb22c4";
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Keeps expected error logs out of the test output and returns them. */
+async function captureErrors(run: () => Promise<unknown>): Promise<unknown[][]> {
+  const original = console.error;
+  const errors: unknown[][] = [];
+  console.error = (...args: unknown[]) => {
+    errors.push(args);
+  };
+  try {
+    await run();
+  } finally {
+    console.error = original;
+  }
+  return errors;
+}
 
 /** The email ids behind an alert's buttons, in the order shown. */
 function dismissIds(keyboard: SweepKeyboard): Array<string | null> {
@@ -236,13 +252,13 @@ async function main() {
       return result;
     };
     const result = await runReceiptSweep(fake.deps);
-    assert.deepEqual(fake.syncCalls, [ids.slice(0, 10)]);
+    assert.deepEqual(fake.syncCalls, [ids.slice(0, 3)]);
     assert.deepEqual(result, {
       scanned: 25,
-      attempted: 10,
-      logged: 10,
+      attempted: 3,
+      logged: 3,
       alerted: 0,
-      unresolved: 15,
+      unresolved: 22,
       timedOut: true,
     });
   });
@@ -259,6 +275,13 @@ async function main() {
     assert.deepEqual(fake.syncCalls, [[A]]);
     assert.equal(result.timedOut, true);
     assert.equal(result.unresolved, 1);
+  });
+
+  await test("emails are synced 3 at a time by default", async () => {
+    assert.equal(SWEEP_BATCH_SIZE, 3);
+    const fake = createFake([A, B, C, D]);
+    await runReceiptSweep(fake.deps);
+    assert.deepEqual(fake.syncCalls, [[A, B, C], [D]]);
   });
 
   await test("the budget leaves a minute of the 120s limit for the alert", () => {
@@ -343,9 +366,22 @@ async function main() {
       if (messageId === A) throw new Error("404");
       return meta(messageId);
     };
-    await runReceiptSweep(fake.deps);
+    await captureErrors(() => runReceiptSweep(fake.deps));
     assert.match(fake.alerts[0].text, /\n1\. \(could not load this email\)\n\n2\. FairPrice/);
     assert.deepEqual(fake.alertedIds, [`gmail_${A}`, `gmail_${B}`]);
+  });
+
+  await test("an email that cannot be loaded is described by its recorded details, and logged", async () => {
+    const details = "No amount found: Your FairPrice Group app receipt";
+    const metaError = new Error("404");
+    const fake = createFake([A]);
+    fake.setRecord(A, "needs_review", { details });
+    fake.deps.getMessageMeta = async () => {
+      throw metaError;
+    };
+    const errors = await captureErrors(() => runReceiptSweep(fake.deps));
+    assert.ok(fake.alerts[0].text.includes(`\n1. ${details}\n`), fake.alerts[0].text);
+    assert.deepEqual(errors, [["sweep.meta_failed", A, metaError]]);
   });
 
   await test("formatSweepAlert: exact copy", () => {

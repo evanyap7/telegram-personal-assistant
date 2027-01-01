@@ -838,6 +838,7 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
           // For bank alerts (PayLah, PayNow, GIRO), check within a tight 30-minute window (0.02 days).
           // For receipts/invoices/orders, check a 14-day window.
           // Measured from when the email arrived, so a late retry still sees the same payment.
+          // An unreadable ledger fails this attempt: it may already hold the payment.
           const isBankAlert =
             paymentMethod.toLowerCase().includes("paylah") ||
             paymentMethod.toLowerCase().includes("paynow") ||
@@ -849,7 +850,8 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             amount,
             type,
             duplicateWindowDays,
-            receivedAtMs ?? undefined
+            receivedAtMs ?? undefined,
+            { failOnReadError: true }
           );
 
           if (duplicate) {
