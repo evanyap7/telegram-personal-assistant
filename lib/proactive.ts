@@ -1,5 +1,7 @@
 import { getMonthlyBudgetStatus, type MonthlyBudgetStatus } from "./budget";
+import { summarizeEmailSync, type EmailSyncSummary } from "./email-claims";
 import {
+  getExternalRecords,
   getFinanceSummary,
   listTransactionsFromSheet,
   resolveMonthSheetName,
@@ -223,10 +225,18 @@ export interface WeeklyReportData {
   currency: string;
   topCategories: CategorySpending[];
   transactionCount: number;
+  /** null when the email records could not be read. */
+  emailSync: EmailSyncSummary | null;
 }
 
 export async function aggregateWeeklyReport(): Promise<WeeklyReportData> {
   const now = new Date();
+  const emailSyncPromise = getExternalRecords()
+    .then((r) => summarizeEmailSync(r.values(), Date.now()))
+    .catch((error) => {
+      console.error("weekly.email_sync_failed", error);
+      return null;
+    });
   const currentMonthSheet = await resolveMonthSheetName(now);
   let transactions = await listTransactionsFromSheet(currentMonthSheet);
 
@@ -304,7 +314,29 @@ export async function aggregateWeeklyReport(): Promise<WeeklyReportData> {
     currency,
     topCategories,
     transactionCount: thisWeekCount,
+    emailSync: await emailSyncPromise,
   };
+}
+
+export function formatEmailSyncLines(summary: EmailSyncSummary | null): string[] {
+  if (!summary) return [];
+  const { seen, logged, duplicates, flagged, unresolved } = summary;
+
+  let counts = `📬 Payment emails: ${seen} seen, ${logged} logged`;
+  if (duplicates > 0) {
+    counts += `, ${duplicates} duplicate${duplicates === 1 ? "" : "s"} skipped`;
+  }
+  if (flagged > 0) {
+    counts += `, ${flagged} flagged to you`;
+  }
+
+  const lines = [counts];
+  if (unresolved > 0) {
+    lines.push(
+      `⚠️ ${unresolved} not logged yet. I retry these each night and message you about any I can't read.`
+    );
+  }
+  return lines;
 }
 
 export function formatWeeklyReport(data: WeeklyReportData): string {
@@ -331,6 +363,11 @@ export function formatWeeklyReport(data: WeeklyReportData): string {
     });
   } else {
     lines.push("No expense categories recorded for this week.");
+  }
+
+  const emailSync = formatEmailSyncLines(data.emailSync);
+  if (emailSync.length > 0) {
+    lines.push("", ...emailSync);
   }
 
   return lines.join("\n").trim();

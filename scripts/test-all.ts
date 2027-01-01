@@ -22,6 +22,8 @@ const SUITES = [
   { name: "Currency Conversion & CSV Export", command: "npm run test:currency-export" },
   { name: "Cron Endpoint Request Authorization", command: "npm run test:cron-auth" },
   { name: "Reliability (stale updates, error reports, Telegram limits)", command: "npm run test:reliability" },
+  { name: "Payment Email Claims & Weekly Sync Line", command: "npm run test:email-claims" },
+  { name: "Nightly Payment Email Sweep", command: "npm run test:receipt-sweep" },
   { name: "Workout Progressive Overload Engine", command: "npm run test:workout" },
   { name: "Guided PH3 Workout Session", command: "npm run test:workout-session" },
   { name: "EGO Orchestrator (tools, replies, voice)", command: "npm run test:ego" },

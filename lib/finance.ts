@@ -4,6 +4,16 @@ import { maskSensitiveFinancialData } from "./security";
 import { parseSingaporeDate } from "./date-parser";
 import { getMonthlyBudgetStatus, type MonthlyBudgetStatus } from "./budget";
 import { isShortLivedUpdateId } from "./update-log-ids";
+import {
+  decideClaim,
+  failureStatus,
+  formatAttempt,
+  needsOwnerReview,
+  parseExternalRecords,
+  selectRowsToTrim,
+  type EmailClaimStatus,
+  type ExternalRecord,
+} from "./email-claims";
 import { timeStage } from "./timing";
 
 export { getMonthlyBudgetStatus, type MonthlyBudgetStatus };
@@ -19,6 +29,8 @@ export type TransactionInput = {
   explicitDate?: string;
   transactionDate?: string;
   transactionTimestamp?: Date | string | number;
+  /** A fixed ledger id, for callers that may retry. A random one is made when omitted. */
+  transactionId?: string;
 };
 
 export type TransactionUpdateInput = {
@@ -550,7 +562,7 @@ export async function addTransaction(input: TransactionInput): Promise<{
   const sheets = getSheetsClient();
   const spreadsheetId = getSpreadsheetId();
 
-  const transactionId = createTransactionId();
+  const transactionId = input.transactionId ?? createTransactionId();
   const dateObj = resolveTransactionDateObj(input);
   const timestamp = formatSingaporeTimestamp(dateObj);
   const sanitizedDescription = maskSensitiveFinancialData(input.description);
@@ -694,8 +706,14 @@ export async function addTransactionsBatch(
   return results;
 }
 
+export type LedgerReadOptions = {
+  /** Throw when the ledger cannot be read, instead of treating it as empty. */
+  failOnReadError?: boolean;
+};
+
 export async function listTransactionsFromSheet(
-  sheetName: string
+  sheetName: string,
+  options?: LedgerReadOptions
 ): Promise<FinanceTransaction[]> {
   const sheets = getSheetsClient();
   const spreadsheetId = getSpreadsheetId();
@@ -712,17 +730,19 @@ export async function listTransactionsFromSheet(
     return rows
       .map((row, index) => rowToTransaction(row, index + 2, sheetName))
       .filter((transaction) => transaction.status.toLowerCase() === "active");
-  } catch {
+  } catch (error) {
+    if (options?.failOnReadError) throw error;
     return [];
   }
 }
 
 export async function listRecentTransactions(
   limit = 20,
-  targetSheet?: string
+  targetSheet?: string,
+  options?: LedgerReadOptions
 ): Promise<FinanceTransaction[]> {
   if (targetSheet) {
-    const txns = await listTransactionsFromSheet(targetSheet);
+    const txns = await listTransactionsFromSheet(targetSheet, options);
     return txns.slice(-limit);
   }
 
@@ -736,7 +756,7 @@ export async function listRecentTransactions(
 
   // transactionSheets is sorted newest month first
   for (const sheet of transactionSheets) {
-    const sheetTxns = await listTransactionsFromSheet(sheet);
+    const sheetTxns = await listTransactionsFromSheet(sheet, options);
     if (sheetTxns.length === 0) continue;
 
     if (sheetTxns.length <= remaining) {
@@ -755,17 +775,22 @@ export async function listRecentTransactions(
   return collectedBatches.flat();
 }
 
+/**
+ * Finds a matching row within `withinDays` of `referenceTimeMs`, which defaults to now.
+ * A failed ledger read counts as "no duplicate" unless `failOnReadError` is set.
+ */
 export async function findRecentDuplicateTransaction(
   merchant: string,
   amount: number,
   type: "income" | "expense",
-  withinDays = 14
+  withinDays = 14,
+  referenceTimeMs: number = Date.now(),
+  options?: LedgerReadOptions
 ): Promise<FinanceTransaction | null> {
   const normalizedMerchant = merchant.trim().toLowerCase();
   if (!normalizedMerchant) return null;
 
-  const transactions = await listRecentTransactions(50);
-  const now = Date.now();
+  const transactions = await listRecentTransactions(50, undefined, options);
   const windowMs = withinDays * 24 * 60 * 60 * 1000;
 
   for (let i = transactions.length - 1; i >= 0; i--) {
@@ -780,7 +805,7 @@ export async function findRecentDuplicateTransaction(
     const txnDate = parseSingaporeTimestamp(txn.timestamp);
     if (!txnDate) continue;
 
-    if (Math.abs(now - txnDate.getTime()) <= windowMs) {
+    if (Math.abs(referenceTimeMs - txnDate.getTime()) <= windowMs) {
       return txn;
     }
   }
@@ -1135,6 +1160,30 @@ export async function getTransactionById(
   return loc ? loc.transaction : null;
 }
 
+/** Finds a ledger row by id in any status, including deleted. Throws if a tab cannot be read. */
+export async function findTransactionRowById(
+  transactionId: string
+): Promise<FinanceTransaction | null> {
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+
+  for (const sheetName of await getAllTransactionSheetNames()) {
+    const response = await withExponentialBackoff(() =>
+      sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: `${sheetName}!A2:I`,
+      })
+    );
+    const rows = response.data.values ?? [];
+    const rowIndex = rows.findIndex((row) => normaliseCell(row[0]) === transactionId);
+    if (rowIndex !== -1) {
+      return rowToTransaction(rows[rowIndex], rowIndex + 2, sheetName);
+    }
+  }
+
+  return null;
+}
+
 export async function getLatestTransaction(): Promise<FinanceTransaction | null> {
   const recent = await listRecentTransactions(1);
   if (recent.length === 0) return null;
@@ -1207,15 +1256,11 @@ export async function capUpdateLogSheet(
   const response = await withExponentialBackoff(() =>
     sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: `${UPDATE_LOG_SHEET}!A2:A`,
+      range: `${UPDATE_LOG_SHEET}!A2:C`,
     })
   );
 
-  const rows = response.data.values ?? [];
-  if (rows.length <= maxRows) return 0;
-
-  const excess = rows.length - maxRows;
-  const rowNumbers = Array.from({ length: excess }, (_, i) => i + 2);
+  const rowNumbers = selectRowsToTrim(response.data.values ?? [], maxRows, Date.now());
 
   await deleteSheetRows({
     spreadsheetId,
@@ -1223,7 +1268,7 @@ export async function capUpdateLogSheet(
     rowNumbers,
   });
 
-  return excess;
+  return rowNumbers.length;
 }
 
 export async function hasProcessedUpdate(updateId: number): Promise<boolean> {
@@ -1303,12 +1348,32 @@ export async function getProcessedExternalIds(): Promise<Set<string>> {
   return new Set(existingIds.map((row) => String(row[0])));
 }
 
+/** Every UpdateLog row keyed by id, with its status and attempt count. */
+export async function getExternalRecords(): Promise<Map<string, ExternalRecord>> {
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+
+  const response = await withExponentialBackoff(() =>
+    sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: `${UPDATE_LOG_SHEET}!A2:F`,
+    })
+  );
+
+  return parseExternalRecords(response.data.values ?? []);
+}
+
 const inFlightExternalClaims = new Set<string>();
 
-export async function claimExternalId(externalId: string): Promise<boolean> {
+/**
+ * Takes an email for processing and returns the attempt number: 1 first, 2 or 3 for a retry.
+ * Returns 0 when it is finished, out of attempts, or still being worked on.
+ * A failed or abandoned attempt can be claimed again.
+ */
+export async function claimExternalIdAttempt(externalId: string): Promise<number> {
   const normId = String(externalId);
   if (inFlightExternalClaims.has(normId)) {
-    return false;
+    return 0;
   }
   inFlightExternalClaims.add(normId);
 
@@ -1316,41 +1381,55 @@ export async function claimExternalId(externalId: string): Promise<boolean> {
     const sheets = getSheetsClient();
     const spreadsheetId = getSpreadsheetId();
 
-    const response = await withExponentialBackoff(() =>
-      sheets.spreadsheets.values.get({
-        spreadsheetId,
-        range: `${UPDATE_LOG_SHEET}!A2:A`,
-      })
-    );
-
-    const existingIds = response.data.values ?? [];
-    const alreadyExists = existingIds.some((row) => row[0] === normId);
-    if (alreadyExists) {
+    const decision = decideClaim((await getExternalRecords()).get(normId), Date.now());
+    if (!decision.claim) {
       inFlightExternalClaims.delete(normId);
-      return false;
+      return 0;
     }
 
-    const now = new Date().toISOString();
-    await withExponentialBackoff(() =>
-      sheets.spreadsheets.values.append({
-        spreadsheetId,
-        range: `${UPDATE_LOG_SHEET}!A:F`,
-        valueInputOption: "USER_ENTERED",
-        requestBody: {
-          values: [[normId, "processing", now, "", "Sync in progress", ""]],
-        },
-      })
-    );
+    const { attempt, rowNumber } = decision;
+    const claimCells = [
+      "processing",
+      new Date().toISOString(),
+      "",
+      "Sync in progress",
+      formatAttempt(attempt),
+    ];
 
-    return true;
+    if (rowNumber === null) {
+      await withExponentialBackoff(() =>
+        sheets.spreadsheets.values.append({
+          spreadsheetId,
+          range: `${UPDATE_LOG_SHEET}!A:F`,
+          valueInputOption: "USER_ENTERED",
+          requestBody: {
+            values: [[normId, ...claimCells]],
+          },
+        })
+      );
+    } else {
+      await withExponentialBackoff(() =>
+        sheets.spreadsheets.values.update({
+          spreadsheetId,
+          range: `${UPDATE_LOG_SHEET}!B${rowNumber}:F${rowNumber}`,
+          valueInputOption: "USER_ENTERED",
+          requestBody: {
+            values: [claimCells],
+          },
+        })
+      );
+    }
+
+    return attempt;
   } catch (err) {
     inFlightExternalClaims.delete(normId);
     throw err;
   }
 }
 
-export function releaseExternalId(externalId: string): void {
-  inFlightExternalClaims.delete(String(externalId));
+/** Like claimExternalIdAttempt, for callers that only need to know whether they got it. */
+export async function claimExternalId(externalId: string): Promise<boolean> {
+  return (await claimExternalIdAttempt(externalId)) > 0;
 }
 
 export async function hasProcessedExternalId(
@@ -1426,6 +1505,108 @@ export async function markExternalIdProcessed(
       })
     );
   }
+}
+
+/**
+ * Writes an unsuccessful outcome to the email's row, or appends one if it has none.
+ * Column F is only rewritten when attemptCell is given.
+ * RAW, because the reason can quote email text and must never be read as a formula.
+ */
+async function writeUnresolvedEmail(
+  externalId: string,
+  record: ExternalRecord | undefined,
+  status: EmailClaimStatus,
+  reason: string,
+  attemptCell?: string
+): Promise<void> {
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+  const now = new Date().toISOString();
+  const startedAt = record?.startedAt ?? null;
+  const cells = [
+    status,
+    startedAt === null ? now : new Date(startedAt).toISOString(),
+    now,
+    reason.slice(0, 300),
+  ];
+
+  if (!record) {
+    await withExponentialBackoff(() =>
+      sheets.spreadsheets.values.append({
+        spreadsheetId,
+        range: `${UPDATE_LOG_SHEET}!A:F`,
+        valueInputOption: "RAW",
+        requestBody: {
+          values: [[externalId, ...cells, attemptCell ?? formatAttempt(1)]],
+        },
+      })
+    );
+    return;
+  }
+
+  const { rowNumber } = record;
+  const lastColumn = attemptCell === undefined ? "E" : "F";
+  await withExponentialBackoff(() =>
+    sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `${UPDATE_LOG_SHEET}!B${rowNumber}:${lastColumn}${rowNumber}`,
+      valueInputOption: "RAW",
+      requestBody: {
+        values: [attemptCell === undefined ? cells : [...cells, attemptCell]],
+      },
+    })
+  );
+}
+
+/** Records a failed attempt. Returns "needs_review" once the email is out of attempts. */
+export async function markExternalIdFailed(
+  externalId: string,
+  reason: string
+): Promise<"failed" | "needs_review"> {
+  const normId = String(externalId);
+  inFlightExternalClaims.delete(normId);
+
+  const record = (await getExternalRecords()).get(normId);
+  const attempts = record?.attempts ?? 1;
+  const status = failureStatus(attempts);
+  await writeUnresolvedEmail(normId, record, status, reason, formatAttempt(attempts));
+  return status;
+}
+
+/** Stops retrying an email that another attempt would not fix. */
+export async function markExternalIdNeedsReview(
+  externalId: string,
+  reason: string
+): Promise<void> {
+  const normId = String(externalId);
+  inFlightExternalClaims.delete(normId);
+
+  const record = (await getExternalRecords()).get(normId);
+  await writeUnresolvedEmail(normId, record, "needs_review", reason);
+}
+
+/**
+ * Records that the owner has been told about an email, so it is not reported twice.
+ * Does nothing if the email was logged or dismissed in the meantime.
+ */
+export async function markExternalIdAlerted(externalId: string): Promise<void> {
+  const record = (await getExternalRecords()).get(String(externalId));
+  if (!record || !needsOwnerReview(record, Date.now())) return;
+
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+  const status: EmailClaimStatus = "alerted";
+
+  await withExponentialBackoff(() =>
+    sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `${UPDATE_LOG_SHEET}!B${record.rowNumber}`,
+      valueInputOption: "RAW",
+      requestBody: {
+        values: [[status]],
+      },
+    })
+  );
 }
 
 const inFlightStartedUpdateIds = new Set<number>();
@@ -1543,8 +1724,8 @@ export async function markUpdateFailed(
 /**
  * Prunes UpdateLog rows that only exist for short-term idempotency:
  * numeric Telegram and app update IDs (Telegram stops retrying within a day) and
- * leave-now notice keys. External receipt IDs (Gmail message IDs etc.) are
- * kept forever because they prevent old receipts from being imported twice.
+ * leave-now notice keys. If more than maxRows remain, the oldest rows go too, except
+ * recent email rows: they prevent receipts from being imported twice.
  */
 export async function pruneUpdateLog(
   daysToKeep = 7,
@@ -1573,17 +1754,12 @@ export async function pruneUpdateLog(
     }
   });
 
-  const remainingCount = rows.length - pruneRowNumbers.size;
-  if (remainingCount > maxRows) {
-    const excess = remainingCount - maxRows;
-    let added = 0;
-    for (let i = 0; i < rows.length && added < excess; i++) {
-      const rowNum = i + 2;
-      if (!pruneRowNumbers.has(rowNum)) {
-        pruneRowNumbers.add(rowNum);
-        added++;
-      }
-    }
+  const kept = rows
+    .map((row, index) => ({ row, rowNumber: index + 2 }))
+    .filter(({ rowNumber }) => !pruneRowNumbers.has(rowNumber));
+  // selectRowsToTrim numbers rows by position in the list it is given, so map back to the sheet.
+  for (const position of selectRowsToTrim(kept.map(({ row }) => row), maxRows, Date.now())) {
+    pruneRowNumbers.add(kept[position - 2].rowNumber);
   }
 
   await deleteSheetRows({

@@ -1,11 +1,13 @@
 import { getGmailClient } from "./google";
 import {
   addTransaction,
-  claimExternalId,
+  claimExternalIdAttempt,
   findRecentDuplicateTransaction,
+  findTransactionRowById,
   formatSingaporeTimestamp,
+  markExternalIdFailed,
+  markExternalIdNeedsReview,
   markExternalIdProcessed,
-  releaseExternalId,
 } from "./finance";
 import { sendTelegramMessage } from "./telegram";
 import { generateTextRouted } from "./ai/router";
@@ -23,6 +25,8 @@ export type EmailTransactionParsedResult = {
   date?: string;
   referenceNumber?: string;
   paymentMethod?: string;
+  // The email could not be read, which is not the same as "no payment in it".
+  unreadable?: boolean;
 };
 
 // Backward compatibility alias
@@ -576,6 +580,37 @@ If this email is a shipping, dispatch, tracking, or delivery-status update (e.g.
 ${SECURITY_SYSTEM_GUARDRAIL}`;
 }
 
+/** Reads the model's reply, which may wrap the JSON object in a code fence or prose. */
+export function parseAiEmailReply(text: string): EmailTransactionParsedResult {
+  const unreadable: EmailTransactionParsedResult = { isTransaction: false, unreadable: true };
+
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start === -1 || end < start) return unreadable;
+
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    return typeof parsed?.isTransaction === "boolean" ? parsed : unreadable;
+  } catch {
+    return unreadable;
+  }
+}
+
+export type EmailOutcome = "transaction" | "not_payment" | "unreadable" | "needs_review";
+
+/** Decides what to do with a parsed email. The first matching rule wins. */
+export function classifyParsedEmail(
+  subject: string,
+  parsed: EmailTransactionParsedResult
+): EmailOutcome {
+  if (parsed.isTransaction && parsed.amount && parsed.amount > 0) return "transaction";
+  if (parsed.unreadable) return "unreadable";
+  if (parsed.isTransaction) return "needs_review";
+  // The sender says this is a payment, so "not a payment" needs a human look.
+  if (/transaction alert|receipt/i.test(subject)) return "needs_review";
+  return "not_payment";
+}
+
 export async function parseEmailTransaction(
   subject: string,
   cleanBody: string
@@ -611,23 +646,25 @@ export async function parseEmailTransaction(
     )}\n"""`;
 
     const { result } = await generateTextRouted("parse", { system: systemPrompt, prompt });
-    const responseText = result.text;
-
-    const cleaned = responseText
-      .replace(/^```json\s*/i, "")
-      .replace(/^```\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
-
-    return JSON.parse(cleaned);
+    return parseAiEmailReply(result.text);
   } catch (error) {
     console.error("Failed to parse email transaction with AI:", error);
-    return { isTransaction: false };
+    return { isTransaction: false, unreadable: true };
   }
 }
 
-function resolveTransactionDate(rawDate?: string): Date {
+/** Uses the date in the email, or else when Gmail received it, so a late retry keeps the right day. */
+export function resolveTransactionDate(
+  rawDate: string | undefined,
+  receivedAtMs: number | null
+): Date {
+  if (!rawDate && receivedAtMs !== null) return new Date(receivedAtMs);
   return parseSingaporeDate(rawDate);
+}
+
+/** The ledger id for an email's transaction. It is fixed, so a retry can find an earlier write. */
+export function emailLedgerId(messageId: string): string {
+  return "txn_gmail_" + messageId;
 }
 
 export function getNotificationHeader(
@@ -671,6 +708,41 @@ export function getNotificationHeader(
   return "🧾 *Receipt Logged!*";
 }
 
+const GMAIL_MAX_PAGE_SIZE = 500;
+
+/** Gmail search for receipts, invoices, orders and bank alerts within the time window. */
+export function buildPaymentEmailQuery(newerThan: string): string {
+  return `(subject:(receipt OR "tax invoice" OR "e-receipt" OR "order confirmation" OR "payment received" OR "payment confirmed" OR "your order" OR "bill statement" OR "transaction alert" OR "giro deduction") OR from:(dbs.com OR dbs.com.sg OR posb.com.sg OR grab.com OR shopee.sg OR lazada.sg OR amazon.sg OR apple.com OR foodpanda.sg OR deliveroo.com.sg OR stripe.com OR paypal.com)) newer_than:${newerThan}`;
+}
+
+/** Lists matching Gmail message ids, following pages until maxResults or the last page. */
+export async function listPaymentEmailIds(options: {
+  newerThan: string;
+  maxResults: number;
+}): Promise<string[]> {
+  const gmail = getGmailClient();
+  const query = buildPaymentEmailQuery(options.newerThan);
+  const ids: string[] = [];
+  let pageToken: string | undefined;
+
+  do {
+    const params = {
+      userId: "me",
+      q: query,
+      maxResults: Math.min(options.maxResults - ids.length, GMAIL_MAX_PAGE_SIZE),
+      pageToken,
+    };
+    const { data } = await gmail.users.messages.list(params);
+
+    for (const message of data.messages ?? []) {
+      if (message.id) ids.push(message.id);
+    }
+    pageToken = data.nextPageToken ?? undefined;
+  } while (pageToken && ids.length < options.maxResults);
+
+  return ids.slice(0, options.maxResults);
+}
+
 export type SyncPayLahOptions = {
   newerThan?: string;
   maxResults?: number;
@@ -696,20 +768,9 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
   if (options?.messageIds && options.messageIds.length > 0) {
     targetIds = options.messageIds;
   } else {
-    // Search universal receipts, invoices, orders, and bank alerts within newerThan (default: 7d)
     const newerThan = options?.newerThan || "7d";
     const maxResults = options?.maxResults || 25;
-    const query = `(subject:(receipt OR "tax invoice" OR "e-receipt" OR "order confirmation" OR "payment received" OR "payment confirmed" OR "your order" OR "bill statement" OR "transaction alert" OR "giro deduction") OR from:(dbs.com OR dbs.com.sg OR posb.com.sg OR grab.com OR shopee.sg OR lazada.sg OR amazon.sg OR apple.com OR foodpanda.sg OR deliveroo.com.sg OR stripe.com OR paypal.com)) newer_than:${newerThan}`;
-
-    const listRes = await gmail.users.messages.list({
-      userId: "me",
-      q: query,
-      maxResults,
-    });
-
-    targetIds = (listRes.data.messages || [])
-      .map((m) => m.id)
-      .filter((id): id is string => Boolean(id));
+    targetIds = await listPaymentEmailIds({ newerThan, maxResults });
   }
 
   if (targetIds.length === 0) {
@@ -720,12 +781,20 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
   const results = await Promise.allSettled(
     targetIds.map(async (messageId) => {
       const externalId = `gmail_${messageId}`;
-      const claimed = await claimExternalId(externalId);
-      if (!claimed) {
-        return null;
-      }
+      const attempt = await claimExternalIdAttempt(externalId);
+      if (attempt === 0) return null;
 
       try {
+        const ledgerId = emailLedgerId(messageId);
+        // An earlier attempt may have written the ledger row and died before recording it.
+        if (attempt > 1 && (await findTransactionRowById(ledgerId))) {
+          await markExternalIdProcessed(
+            externalId,
+            `Already logged on an earlier attempt (Txn: ${ledgerId})`
+          );
+          return null;
+        }
+
         const msgRes = await gmail.users.messages.get({
           userId: "me",
           id: messageId,
@@ -739,8 +808,10 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
 
         const parsed = await parseEmailTransaction(subjectHeader, cleanBody);
 
-        if (parsed.isTransaction && parsed.amount && parsed.amount > 0) {
-          const amount = Math.round(parsed.amount * 100) / 100;
+        const outcome = classifyParsedEmail(subjectHeader, parsed);
+
+        if (outcome === "transaction") {
+          const amount = Math.round((parsed.amount ?? 0) * 100) / 100;
           const merchant = parsed.merchant?.trim() || "Merchant";
           const currency = (parsed.currency || "SGD").toUpperCase();
           const rawCategory = parsed.category || "General";
@@ -758,11 +829,16 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
               ? `${parsed.item} @ ${merchant} (${paymentMethod})`
               : `${merchant} (${paymentMethod})`;
 
-          const dateObj = resolveTransactionDate(parsed.date);
+          const internalDate = msgRes.data.internalDate;
+          const receivedAt = internalDate ? Number(internalDate) : NaN;
+          const receivedAtMs = Number.isFinite(receivedAt) ? receivedAt : null;
+          const dateObj = resolveTransactionDate(parsed.date, receivedAtMs);
 
           // Deduplication:
           // For bank alerts (PayLah, PayNow, GIRO), check within a tight 30-minute window (0.02 days).
           // For receipts/invoices/orders, check a 14-day window.
+          // Measured from when the email arrived, so a late retry still sees the same payment.
+          // An unreadable ledger fails this attempt: it may already hold the payment.
           const isBankAlert =
             paymentMethod.toLowerCase().includes("paylah") ||
             paymentMethod.toLowerCase().includes("paynow") ||
@@ -773,7 +849,9 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             merchant,
             amount,
             type,
-            duplicateWindowDays
+            duplicateWindowDays,
+            receivedAtMs ?? undefined,
+            { failOnReadError: true }
           );
 
           if (duplicate) {
@@ -814,6 +892,7 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             category,
             description,
             transactionTimestamp: dateObj,
+            transactionId: ledgerId,
           });
 
           await markExternalIdProcessed(
@@ -871,22 +950,36 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             type,
             paymentMethod,
           };
-        } else {
-          // Only mark non-transaction if not a generic alert
-          const isAlert =
-            subjectHeader.toLowerCase().includes("transaction alert") ||
-            subjectHeader.toLowerCase().includes("receipt");
-          if (!isAlert) {
-            await markExternalIdProcessed(
-              externalId,
-              `Non-transaction email: ${subjectHeader.slice(0, 50)}`
-            );
-          }
+        }
+
+        if (outcome === "unreadable") {
+          await markExternalIdFailed(externalId, "Could not read the email");
           return null;
         }
+
+        if (outcome === "needs_review") {
+          await markExternalIdNeedsReview(
+            externalId,
+            `No amount found: ${subjectHeader.slice(0, 80)}`
+          );
+          return null;
+        }
+
+        await markExternalIdProcessed(
+          externalId,
+          `Non-transaction email: ${subjectHeader.slice(0, 50)}`
+        );
+        return null;
       } catch (msgErr) {
         console.error(`Failed to process Gmail message ${messageId}:`, msgErr);
-        await releaseExternalId(externalId);
+        try {
+          await markExternalIdFailed(
+            externalId,
+            msgErr instanceof Error ? msgErr.message : String(msgErr)
+          );
+        } catch (markErr) {
+          console.error(`Failed to record the failure of Gmail message ${messageId}:`, markErr);
+        }
         return null;
       }
     })
