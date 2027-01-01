@@ -3,6 +3,9 @@ import { syncPayLahTransactions } from "@/lib/paylah-sync";
 import { safeCompare } from "@/lib/security";
 import { sendTelegramMessage } from "@/lib/telegram";
 
+// The stale-claim threshold in lib/email-claims.ts depends on this limit.
+export const maxDuration = 120;
+
 function verifyAuth(req: NextRequest): boolean {
   const secret = process.env.GMAIL_WEBHOOK_SECRET || process.env.APPLE_WALLET_SECRET;
   const cronSecret = process.env.CRON_SECRET;
