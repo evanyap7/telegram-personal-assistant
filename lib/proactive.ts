@@ -233,7 +233,10 @@ export async function aggregateWeeklyReport(): Promise<WeeklyReportData> {
   const now = new Date();
   const emailSyncPromise = getExternalRecords()
     .then((r) => summarizeEmailSync(r.values(), Date.now()))
-    .catch(() => null);
+    .catch((error) => {
+      console.error("weekly.email_sync_failed", error);
+      return null;
+    });
   const currentMonthSheet = await resolveMonthSheetName(now);
   let transactions = await listTransactionsFromSheet(currentMonthSheet);
 

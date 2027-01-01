@@ -100,10 +100,14 @@ export function failureStatus(attempt: number): "failed" | "needs_review" {
 export function needsOwnerReview(record: ExternalRecord | undefined, now: number): boolean {
   if (!record) return false;
   if (record.status === "needs_review") return true;
-  return (
-    record.attempts >= MAX_EMAIL_ATTEMPTS &&
-    (record.status === "failed" || isStaleClaim(record, now))
-  );
+  if (record.status !== "failed" && !isStaleClaim(record, now)) return false;
+  if (record.attempts >= MAX_EMAIL_ATTEMPTS) return true;
+
+  // The sweep no longer lists this email, so its remaining attempts will never be used.
+  // The upper limit keeps old rows from before the sweep existed out of the alert.
+  if (record.startedAt === null) return false;
+  const age = now - record.startedAt;
+  return age > SWEEP_WINDOW_DAYS * DAY_MS && age < EMAIL_RECORD_KEEP_DAYS * DAY_MS;
 }
 
 /** Counts recent payment emails. Non-transaction, dismissed and still-running emails are left out. */

@@ -73,7 +73,7 @@ function record(overrides: Partial<ExternalRecord>): ExternalRecord {
 type DeleteRequest = { deleteDimension: { range: { startIndex: number; endIndex: number } } };
 
 /** Replaces the cached Sheets client's methods with an in-memory UpdateLog tab. Returns its data rows. */
-function useFakeUpdateLog(rows: string[][]): string[][] {
+function installFakeUpdateLog(rows: string[][]): string[][] {
   process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL = "test@example.com";
   process.env.GOOGLE_PRIVATE_KEY = "test-key";
   process.env.GOOGLE_SHEET_ID = "test-sheet";
@@ -106,6 +106,16 @@ function useFakeUpdateLog(rows: string[][]): string[][] {
     },
   });
   return rows;
+}
+
+/** Serves UpdateLog reads from readUpdateLog and leaves every month sheet empty. */
+function installWeeklyReportSheets(readUpdateLog: () => string[][]): void {
+  installFakeUpdateLog([]);
+  Object.assign(getSheetsClient().spreadsheets.values, {
+    get: async ({ range }: { range: string }) => ({
+      data: { values: range.startsWith("UpdateLog!") ? readUpdateLog() : [] },
+    }),
+  });
 }
 
 async function main() {
@@ -186,6 +196,21 @@ async function main() {
     assert.equal(needsOwnerReview(record({ status: "alerted", attempts: 3 }), now), false);
     assert.equal(needsOwnerReview(record({ status: "completed", attempts: 3 }), now), false);
   });
+  for (const [status, ageDays, expected] of [
+    ["failed", 4, true],
+    ["processing", 4, true],
+    ["failed", 2, false],
+    ["failed", 8, false],
+    ["processing", 8, false],
+    ["completed", 4, false],
+    ["alerted", 4, false],
+  ] as const) {
+    const verb = expected ? "needs" : "does not need";
+    await test(`a first attempt left ${status} for ${ageDays} days ${verb} the owner`, () => {
+      const old = record({ status, attempts: 1, startedAt: now - ageDays * DAY_MS });
+      assert.equal(needsOwnerReview(old, now), expected);
+    });
+  }
 
   // parseExternalRecords and formatAttempt
   await test("a legacy row parses to attempt 1", () => {
@@ -325,7 +350,7 @@ async function main() {
   const isRecent = (cell: string) => Math.abs(Date.now() - Date.parse(cell)) < 5_000;
 
   await test("claiming a new email appends a processing row and blocks a second claim in this process", async () => {
-    const rows = useFakeUpdateLog([]);
+    const rows = installFakeUpdateLog([]);
     assert.equal(await claimExternalId("gmail_new"), true);
     assert.equal(rows.length, 1);
     const [id, status, started, finished, details, attempt] = rows[0];
@@ -341,7 +366,7 @@ async function main() {
     assert.equal(rows.length, 1);
   });
   await test("claiming a stuck legacy email reuses its row as attempt 2", async () => {
-    const rows = useFakeUpdateLog([
+    const rows = installFakeUpdateLog([
       ["101", "completed", startedLongAgo, startedLongAgo, "", ""],
       ["gmail_stuck", "processing", startedLongAgo, "", "Sync in progress", ""],
     ]);
@@ -352,7 +377,7 @@ async function main() {
     assert.equal(rows[1][5], "attempt 2/3");
   });
   await test("a refused claim writes nothing and does not block a later claim", async () => {
-    const rows = useFakeUpdateLog([["gmail_busy", "processing", startedJustNow, "", "Sync in progress", "attempt 1/3"]]);
+    const rows = installFakeUpdateLog([["gmail_busy", "processing", startedJustNow, "", "Sync in progress", "attempt 1/3"]]);
     const before = structuredClone(rows);
     assert.equal(await claimExternalId("gmail_busy"), false);
     assert.deepEqual(rows, before);
@@ -360,7 +385,7 @@ async function main() {
     assert.equal(await claimExternalId("gmail_busy"), true);
   });
   await test("an email that keeps failing is claimed three times, then left for review", async () => {
-    const rows = useFakeUpdateLog([]);
+    const rows = installFakeUpdateLog([]);
     const outcomes: string[] = [];
     for (let i = 0; i < 3; i++) {
       assert.equal(await claimExternalId("gmail_bad"), true);
@@ -373,7 +398,7 @@ async function main() {
     assert.equal(rows[0][5], "attempt 3/3");
   });
   await test("a failure keeps the start time and shortens the reason", async () => {
-    const rows = useFakeUpdateLog([["gmail_f", "processing", startedLongAgo, "", "Sync in progress", "attempt 2/3"]]);
+    const rows = installFakeUpdateLog([["gmail_f", "processing", startedLongAgo, "", "Sync in progress", "attempt 2/3"]]);
     assert.equal(await markExternalIdFailed("gmail_f", "x".repeat(400)), "failed");
     assert.equal(rows[0][2], startedLongAgo);
     assert.ok(isRecent(rows[0][3]));
@@ -381,7 +406,7 @@ async function main() {
     assert.equal(rows[0][5], "attempt 2/3");
   });
   await test("a failure or review with no existing row appends a full one", async () => {
-    const rows = useFakeUpdateLog([]);
+    const rows = installFakeUpdateLog([]);
     assert.equal(await markExternalIdFailed("gmail_a", "boom"), "failed");
     await markExternalIdNeedsReview("gmail_b", "unreadable");
     assert.deepEqual(
@@ -394,27 +419,27 @@ async function main() {
     assert.ok(rows.every((row) => isRecent(row[2]) && isRecent(row[3])));
   });
   await test("needs_review sets the reason and keeps column F", async () => {
-    const rows = useFakeUpdateLog([["gmail_r", "processing", startedLongAgo, "", "Sync in progress", "attempt 2/3: boom"]]);
+    const rows = installFakeUpdateLog([["gmail_r", "processing", startedLongAgo, "", "Sync in progress", "attempt 2/3: boom"]]);
     await markExternalIdNeedsReview("gmail_r", "no amount found");
     assert.ok(isRecent(rows[0][3]));
     rows[0][3] = "";
     assert.deepEqual(rows[0], ["gmail_r", "needs_review", startedLongAgo, "", "no amount found", "attempt 2/3: boom"]);
   });
   await test("alerted changes only the status, and a missing row is left alone", async () => {
-    const rows = useFakeUpdateLog([["gmail_r", "needs_review", startedLongAgo, startedJustNow, "boom", "attempt 3/3"]]);
+    const rows = installFakeUpdateLog([["gmail_r", "needs_review", startedLongAgo, startedJustNow, "boom", "attempt 3/3"]]);
     await markExternalIdAlerted("gmail_missing");
     await markExternalIdAlerted("gmail_r");
     assert.deepEqual(rows, [["gmail_r", "alerted", startedLongAgo, startedJustNow, "boom", "attempt 3/3"]]);
   });
   await test("a processed email is not claimed again", async () => {
-    useFakeUpdateLog([]);
+    installFakeUpdateLog([]);
     assert.equal(await claimExternalId("gmail_done"), true);
     await markExternalIdProcessed("gmail_done", "Card expense (Txn: txn_1)");
     assert.equal(await claimExternalId("gmail_done"), false);
     assert.equal((await getExternalRecords()).get("gmail_done")?.details, "Card expense (Txn: txn_1)");
   });
   await test("claimExternalIdAttempt returns the attempt number, or 0 when refused", async () => {
-    useFakeUpdateLog([]);
+    installFakeUpdateLog([]);
     assert.equal(await claimExternalIdAttempt("gmail_n"), 1);
     assert.equal(await claimExternalIdAttempt("gmail_n"), 0);
     await markExternalIdFailed("gmail_n", "boom");
@@ -425,12 +450,12 @@ async function main() {
     assert.equal(await claimExternalIdAttempt("gmail_n"), 0);
   });
   await test("claimExternalId still answers true, then false for an immediate second claim", async () => {
-    useFakeUpdateLog([]);
+    installFakeUpdateLog([]);
     assert.equal(await claimExternalId("gmail_bool"), true);
     assert.equal(await claimExternalId("gmail_bool"), false);
   });
   await test("the row cap never deletes recent email rows", async () => {
-    const rows = useFakeUpdateLog([
+    const rows = installFakeUpdateLog([
       ["gmail_1", "completed", startedJustNow],
       ["101", "completed", startedJustNow],
       ["102", "completed", startedJustNow],
@@ -440,7 +465,7 @@ async function main() {
     assert.equal(await capUpdateLogSheet(2), 0);
   });
   await test("pruning drops expired Telegram ids, then trims around recent email rows", async () => {
-    const rows = useFakeUpdateLog([
+    const rows = installFakeUpdateLog([
       ["101", "completed", iso(Date.now() - 8 * DAY_MS)],
       ["gmail_1", "completed", startedJustNow],
       ["102", "completed", startedJustNow],
@@ -515,21 +540,30 @@ async function main() {
     );
   });
   await test("the weekly report data counts this week's email records", async () => {
-    useFakeUpdateLog([["gmail_1", "completed", startedJustNow, startedJustNow, LOGGED, "attempt 1/3"]]);
+    installWeeklyReportSheets(() => [
+      ["gmail_1", "completed", startedJustNow, startedJustNow, LOGGED, "attempt 1/3"],
+    ]);
     const data = await aggregateWeeklyReport();
     assert.deepEqual(data.emailSync, { seen: 1, logged: 1, duplicates: 0, flagged: 0, unresolved: 0 });
   });
   await test("the weekly report still builds when the email records cannot be read", async () => {
-    useFakeUpdateLog([]);
-    Object.assign(getSheetsClient().spreadsheets.values, {
-      get: async ({ range }: { range: string }) => {
-        if (range.startsWith("UpdateLog!")) throw new Error("sheet unavailable");
-        return { data: { values: [] } };
-      },
+    const readError = new Error("sheet unavailable");
+    installWeeklyReportSheets(() => {
+      throw readError;
     });
-    const data = await aggregateWeeklyReport();
-    assert.equal(data.emailSync, null);
-    assert.equal(data.transactionCount, 0);
+    const logged: unknown[][] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    try {
+      const data = await aggregateWeeklyReport();
+      assert.equal(data.emailSync, null);
+      assert.equal(data.transactionCount, 0);
+    } finally {
+      console.error = originalError;
+    }
+    assert.deepEqual(logged, [["weekly.email_sync_failed", readError]]);
   });
 
   console.log(`\n  ${passed} passed, ${failed} failed\n`);
