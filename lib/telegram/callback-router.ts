@@ -16,12 +16,15 @@ import {
   takePendingFinanceDeleteAction,
   takePendingFinanceSelection,
 } from "../pending-actions";
+import { EMAIL_ID_PREFIX } from "../email-claims";
 import {
+  markExternalIdProcessed,
   markUpdateCompleted,
   searchActiveTransactions,
   softDeleteTransaction,
   updateTransaction,
 } from "../finance";
+import { SWEEP_DISMISS_ACTION, parseSweepDismissId } from "../receipt-sweep";
 import { formatFinanceTransaction } from "../handlers/finance-handler";
 import {
   handleWorkoutViewAction,
@@ -228,6 +231,20 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
         );
       }
     }
+    return;
+  }
+
+  if (action === SWEEP_DISMISS_ACTION) {
+    const messageId = parseSweepDismissId(input.callbackData);
+    if (!messageId) {
+      await answerTelegramCallback(input.callbackId);
+      return;
+    }
+    await markExternalIdProcessed(
+      `${EMAIL_ID_PREFIX}${messageId}`,
+      "Dismissed by user: not a payment"
+    );
+    await answerTelegramCallback(input.callbackId, "Ignored. I won't ask about that one again.");
     return;
   }
 
