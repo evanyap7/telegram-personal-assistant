@@ -21,6 +21,7 @@ import {
 import {
   capUpdateLogSheet,
   claimExternalId,
+  claimExternalIdAttempt,
   getExternalRecords,
   markExternalIdAlerted,
   markExternalIdFailed,
@@ -29,6 +30,12 @@ import {
   pruneUpdateLog,
 } from "../lib/finance";
 import { getSheetsClient } from "../lib/google";
+import {
+  aggregateWeeklyReport,
+  formatEmailSyncLines,
+  formatWeeklyReport,
+  type WeeklyReportData,
+} from "../lib/proactive";
 
 let passed = 0;
 let failed = 0;
@@ -231,7 +238,7 @@ async function main() {
 
   // summarizeEmailSync
   const LOGGED = "Card expense: SGD 5 at Toast Box (Txn: txn_1)";
-  await test("the summary counts logged, duplicate and unresolved payment emails only", () => {
+  await test("the summary counts logged, duplicate and flagged payment emails only", () => {
     const records = parseExternalRecords([
       ["gmail_1", "completed", iso(now - DAY_MS), "", LOGGED, ""],
       ["gmail_2", "completed", iso(now - DAY_MS), "", "Skipped duplicate: Card expense SGD 5 at Toast Box", ""],
@@ -244,9 +251,21 @@ async function main() {
       seen: 3,
       logged: 1,
       duplicates: 1,
-      unresolved: 1,
+      flagged: 1,
+      unresolved: 0,
     });
   });
+  for (const status of ["failed", "needs_review"]) {
+    await test(`a ${status} email counts as unresolved, not flagged`, () => {
+      assert.deepEqual(summarizeEmailSync([record({ status })], now), {
+        seen: 1,
+        logged: 0,
+        duplicates: 0,
+        flagged: 0,
+        unresolved: 1,
+      });
+    });
+  }
   await test("failed, needs_review and stale processing are unresolved, fresh processing is not counted", () => {
     const records = [
       record({ status: "failed" }),
@@ -254,7 +273,7 @@ async function main() {
       record({ status: "processing", startedAt: STALE }),
       record({ status: "processing", startedAt: FRESH }),
     ];
-    assert.deepEqual(summarizeEmailSync(records, now), { seen: 3, logged: 0, duplicates: 0, unresolved: 3 });
+    assert.deepEqual(summarizeEmailSync(records, now), { seen: 3, logged: 0, duplicates: 0, flagged: 0, unresolved: 3 });
   });
   await test("the summary window follows the days argument and skips undated records", () => {
     const records = [
@@ -394,6 +413,22 @@ async function main() {
     assert.equal(await claimExternalId("gmail_done"), false);
     assert.equal((await getExternalRecords()).get("gmail_done")?.details, "Card expense (Txn: txn_1)");
   });
+  await test("claimExternalIdAttempt returns the attempt number, or 0 when refused", async () => {
+    useFakeUpdateLog([]);
+    assert.equal(await claimExternalIdAttempt("gmail_n"), 1);
+    assert.equal(await claimExternalIdAttempt("gmail_n"), 0);
+    await markExternalIdFailed("gmail_n", "boom");
+    assert.equal(await claimExternalIdAttempt("gmail_n"), 2);
+    await markExternalIdFailed("gmail_n", "boom");
+    assert.equal(await claimExternalIdAttempt("gmail_n"), 3);
+    await markExternalIdFailed("gmail_n", "boom");
+    assert.equal(await claimExternalIdAttempt("gmail_n"), 0);
+  });
+  await test("claimExternalId still answers true, then false for an immediate second claim", async () => {
+    useFakeUpdateLog([]);
+    assert.equal(await claimExternalId("gmail_bool"), true);
+    assert.equal(await claimExternalId("gmail_bool"), false);
+  });
   await test("the row cap never deletes recent email rows", async () => {
     const rows = useFakeUpdateLog([
       ["gmail_1", "completed", startedJustNow],
@@ -413,6 +448,88 @@ async function main() {
     ]);
     assert.deepEqual(await pruneUpdateLog(7, 2), { prunedCount: 2, remainingCount: 2 });
     assert.deepEqual(rows.map((row) => row[0]), ["gmail_1", "103"]);
+  });
+
+  // Weekly report line in lib/proactive.ts
+  await test("the weekly line is left out when the records could not be read", () => {
+    assert.deepEqual(formatEmailSyncLines(null), []);
+  });
+  await test("the weekly line counts seen and logged emails", () => {
+    assert.deepEqual(formatEmailSyncLines({ seen: 23, logged: 23, duplicates: 0, flagged: 0, unresolved: 0 }), [
+      "📬 Payment emails: 23 seen, 23 logged",
+    ]);
+  });
+  await test("the weekly line mentions skipped duplicates", () => {
+    assert.deepEqual(formatEmailSyncLines({ seen: 25, logged: 23, duplicates: 2, flagged: 0, unresolved: 0 }), [
+      "📬 Payment emails: 25 seen, 23 logged, 2 duplicates skipped",
+    ]);
+    assert.deepEqual(formatEmailSyncLines({ seen: 24, logged: 23, duplicates: 1, flagged: 0, unresolved: 0 }), [
+      "📬 Payment emails: 24 seen, 23 logged, 1 duplicate skipped",
+    ]);
+  });
+  await test("the weekly line mentions emails flagged to the owner, after any duplicates", () => {
+    assert.deepEqual(formatEmailSyncLines({ seen: 26, logged: 23, duplicates: 1, flagged: 2, unresolved: 0 }), [
+      "📬 Payment emails: 26 seen, 23 logged, 1 duplicate skipped, 2 flagged to you",
+    ]);
+    assert.deepEqual(formatEmailSyncLines({ seen: 24, logged: 23, duplicates: 0, flagged: 1, unresolved: 0 }), [
+      "📬 Payment emails: 24 seen, 23 logged, 1 flagged to you",
+    ]);
+  });
+  await test("unresolved emails add a second line", () => {
+    assert.deepEqual(formatEmailSyncLines({ seen: 24, logged: 23, duplicates: 0, flagged: 0, unresolved: 1 }), [
+      "📬 Payment emails: 24 seen, 23 logged",
+      "⚠️ 1 not logged yet. I retry these each night and message you about any I can't read.",
+    ]);
+    assert.deepEqual(formatEmailSyncLines({ seen: 26, logged: 23, duplicates: 0, flagged: 0, unresolved: 3 }), [
+      "📬 Payment emails: 26 seen, 23 logged",
+      "⚠️ 3 not logged yet. I retry these each night and message you about any I can't read.",
+    ]);
+  });
+
+  const weekly: WeeklyReportData = {
+    thisWeekExpenses: 120,
+    lastWeekExpenses: 100,
+    percentChange: 20,
+    currency: "SGD",
+    topCategories: [{ category: "Food", amount: 120, percentage: 100 }],
+    transactionCount: 4,
+    emailSync: null,
+  };
+  const weeklyText = [
+    "📊 Weekly Spending Report:",
+    "",
+    "• This week: $120.00 SGD (4 transactions)",
+    "• Last week: $100.00 SGD (+20.0% vs last week)",
+    "",
+    "🏷️ Top Spending Categories:",
+    "  1. Food: $120.00 (100.0%)",
+  ].join("\n");
+  await test("the weekly report is unchanged without an email summary", () => {
+    assert.equal(formatWeeklyReport(weekly), weeklyText);
+  });
+  await test("the weekly report ends with the payment email line after a blank line", () => {
+    const emailSync = { seen: 23, logged: 23, duplicates: 0, flagged: 0, unresolved: 0 };
+    assert.equal(
+      formatWeeklyReport({ ...weekly, emailSync }),
+      `${weeklyText}\n\n📬 Payment emails: 23 seen, 23 logged`
+    );
+  });
+  await test("the weekly report data counts this week's email records", async () => {
+    useFakeUpdateLog([["gmail_1", "completed", startedJustNow, startedJustNow, LOGGED, "attempt 1/3"]]);
+    const data = await aggregateWeeklyReport();
+    assert.deepEqual(data.emailSync, { seen: 1, logged: 1, duplicates: 0, flagged: 0, unresolved: 0 });
+  });
+  await test("the weekly report still builds when the email records cannot be read", async () => {
+    useFakeUpdateLog([]);
+    Object.assign(getSheetsClient().spreadsheets.values, {
+      get: async ({ range }: { range: string }) => {
+        if (range.startsWith("UpdateLog!")) throw new Error("sheet unavailable");
+        return { data: { values: [] } };
+      },
+    });
+    const data = await aggregateWeeklyReport();
+    assert.equal(data.emailSync, null);
+    assert.equal(data.transactionCount, 0);
   });
 
   console.log(`\n  ${passed} passed, ${failed} failed\n`);

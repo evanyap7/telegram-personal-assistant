@@ -16,6 +16,8 @@
     "test:portfolio-draft": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-portfolio-draft.ts",
     "test:currency-export": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-currency-export.ts",
     "test:reliability": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-reliability.ts",
+    "test:email-claims": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-email-claims.ts",
+    "test:receipt-sweep": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-receipt-sweep.ts",
     "test:cron-auth": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-cron-auth.ts",
     "test:workout": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-workout.ts",
     "test:workout-session": "node --experimental-strip-types --import ./scripts/bench/register.mjs scripts/test-workout-session.ts",

@@ -40,6 +40,9 @@ export interface EmailSyncSummary {
   seen: number;
   logged: number;
   duplicates: number;
+  /** The owner has been told about these. */
+  flagged: number;
+  /** Still being retried, or waiting for the owner to be told. */
   unresolved: number;
 }
 
@@ -111,6 +114,7 @@ export function summarizeEmailSync(
 ): EmailSyncSummary {
   let logged = 0;
   let duplicates = 0;
+  let flagged = 0;
   let unresolved = 0;
 
   for (const record of records) {
@@ -120,17 +124,24 @@ export function summarizeEmailSync(
     if (record.status === "completed") {
       if (record.details.startsWith("Skipped duplicate")) duplicates++;
       else if (record.details.includes("(Txn:")) logged++;
+    } else if (record.status === "alerted") {
+      flagged++;
     } else if (
       record.status === "failed" ||
       record.status === "needs_review" ||
-      record.status === "alerted" ||
       isStaleClaim(record, now)
     ) {
       unresolved++;
     }
   }
 
-  return { seen: logged + duplicates + unresolved, logged, duplicates, unresolved };
+  return {
+    seen: logged + duplicates + flagged + unresolved,
+    logged,
+    duplicates,
+    flagged,
+    unresolved,
+  };
 }
 
 /**
