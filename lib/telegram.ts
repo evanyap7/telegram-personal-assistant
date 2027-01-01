@@ -53,6 +53,14 @@ function splitIntoTelegramChunks(text: string, maxLength = TELEGRAM_MAX_LENGTH):
 
 const TELEGRAM_TIMEOUT_MS = 10_000;
 const MAX_RETRY_AFTER_SEC = 5;
+const NETWORK_RETRY_DELAY_MS = 300;
+
+// undici reports every dropped connection as a bare "fetch failed"; the reason is in cause.code.
+// Only the code is kept, since the request URL holds the bot token.
+function networkErrorCode(error: TypeError): string {
+  const code = (error.cause as { code?: unknown } | undefined)?.code;
+  return typeof code === "string" ? code : "unknown cause";
+}
 
 async function callTelegram(
   method: string,
@@ -61,17 +69,27 @@ async function callTelegram(
 ): Promise<unknown> {
   const token = getTelegramToken();
 
-  const response = await fetch(
-    `https://api.telegram.org/bot${token}/${method}`,
-    {
+  let response: Response;
+  try {
+    response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
+    });
+  } catch (error) {
+    // Timeouts are DOMExceptions and are not retried: they have already used 10s of the budget.
+    if (!(error instanceof TypeError)) throw error;
+    if (attempt < 2) {
+      await new Promise((r) => setTimeout(r, NETWORK_RETRY_DELAY_MS * (attempt + 1)));
+      return callTelegram(method, body, attempt + 1);
     }
-  );
+    throw new Error(`Telegram ${method} failed: fetch failed (${networkErrorCode(error)})`, {
+      cause: error,
+    });
+  }
 
   if (!response.ok) {
     const responseText = await response.text();
