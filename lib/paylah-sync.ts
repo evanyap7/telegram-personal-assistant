@@ -80,7 +80,7 @@ function extractCleanMessageText(payload: MessagePayloadPart | null | undefined)
   return raw.replace(/\s+/g, " ").trim();
 }
 
-function parseEmailTransactionRegex(
+export function parseEmailTransactionRegex(
   subject: string,
   text: string
 ): Partial<EmailTransactionParsedResult> | null {
@@ -352,7 +352,28 @@ function parseEmailTransactionRegex(
     }
   }
 
-  // 8. Card Alert (DBS/POSB, UOB, OCBC, Citi, Apple Pay email or SMS)
+  // 8. FairPrice Group app receipt. "Paid By" is the charge after discounts and promo codes.
+  if (sub.includes("fairprice group")) {
+    const amountMatch =
+      text.match(/Paid By\s*(?:S\$|SGD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{2})?)/i) ||
+      text.match(/\bTotal\s*(?:S\$|SGD|\$)\s*([0-9][0-9,]*(?:\.[0-9]{2})?)/i);
+    const amount = amountMatch ? parseFloat(amountMatch[1].replace(/,/g, "")) : undefined;
+    const refMatch = text.match(/Payment Ref\.?\s*([A-Za-z0-9-]+)/i);
+
+    if (amount && amount > 0) {
+      return {
+        isTransaction: true,
+        type: "expense",
+        amount,
+        currency: "SGD",
+        merchant: "FairPrice",
+        referenceNumber: refMatch?.[1],
+        paymentMethod: /apple pay/i.test(text) ? "Apple Pay" : "FairPrice App",
+      };
+    }
+  }
+
+  // 9. Card Alert (DBS/POSB, UOB, OCBC, Citi, Apple Pay email or SMS)
   const amtMatch =
     text.match(/(?:SGD|S\$|\$)\s*([0-9]+(?:\.[0-9]{2})?)/i) ||
     text.match(/(?:amount|transaction of|charged|total|paid)\s*(?:SGD|S\$|\$)?\s*([0-9]+(?:\.[0-9]{2})?)/i);
@@ -371,7 +392,8 @@ function parseEmailTransactionRegex(
       const toMatch = text.match(
         /\bto\s+([A-Za-z0-9\s&'._-]+?)(?:\s+(?:was successful|is successful|on|dated|ref|via|with|using|\d{1,2}\/\d{1,2}|\d{1,2}\s+[A-Za-z]{3})|[.,;\n]|$)/i
       );
-      if (toMatch) {
+      // "Do not reply to this email" is footer text, not a payee.
+      if (toMatch && !/^(?:this|the|our|your)\s+(?:e-?mail|message|sms|notification)\b/i.test(toMatch[1])) {
         rawMerchant = toMatch[1].trim();
       }
     }
@@ -608,14 +630,15 @@ function resolveTransactionDate(rawDate?: string): Date {
   return parseSingaporeDate(rawDate);
 }
 
-function getNotificationHeader(
+export function getNotificationHeader(
   merchant: string,
   paymentMethod: string,
   type: string
 ): string {
   if (type === "income") return "💰 *Funds Received!*";
   const m = `${merchant} ${paymentMethod}`.toLowerCase();
-  if (m.includes("apple")) return "🍎 *Apple Receipt Logged!*";
+  // Apple Pay is only how it was paid; the shop is someone else.
+  if (m.replace("apple pay", "").includes("apple")) return "🍎 *Apple Receipt Logged!*";
   if (m.includes("grabfood")) return "🟢 *GrabFood Expense Logged!*";
   if (
     m.includes("grab transport") ||
