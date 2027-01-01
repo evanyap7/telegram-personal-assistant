@@ -28,6 +28,8 @@ export type TransactionInput = {
   explicitDate?: string;
   transactionDate?: string;
   transactionTimestamp?: Date | string | number;
+  /** A fixed ledger id, for callers that may retry. A random one is made when omitted. */
+  transactionId?: string;
 };
 
 export type TransactionUpdateInput = {
@@ -559,7 +561,7 @@ export async function addTransaction(input: TransactionInput): Promise<{
   const sheets = getSheetsClient();
   const spreadsheetId = getSpreadsheetId();
 
-  const transactionId = createTransactionId();
+  const transactionId = input.transactionId ?? createTransactionId();
   const dateObj = resolveTransactionDateObj(input);
   const timestamp = formatSingaporeTimestamp(dateObj);
   const sanitizedDescription = maskSensitiveFinancialData(input.description);
@@ -1144,6 +1146,30 @@ export async function getTransactionById(
   return loc ? loc.transaction : null;
 }
 
+/** Finds a ledger row by id in any status, including deleted. Throws if a tab cannot be read. */
+export async function findTransactionRowById(
+  transactionId: string
+): Promise<FinanceTransaction | null> {
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+
+  for (const sheetName of await getAllTransactionSheetNames()) {
+    const response = await withExponentialBackoff(() =>
+      sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: `${sheetName}!A2:I`,
+      })
+    );
+    const rows = response.data.values ?? [];
+    const rowIndex = rows.findIndex((row) => normaliseCell(row[0]) === transactionId);
+    if (rowIndex !== -1) {
+      return rowToTransaction(rows[rowIndex], rowIndex + 2, sheetName);
+    }
+  }
+
+  return null;
+}
+
 export async function getLatestTransaction(): Promise<FinanceTransaction | null> {
   const recent = await listRecentTransactions(1);
   if (recent.length === 0) return null;
@@ -1326,13 +1352,14 @@ export async function getExternalRecords(): Promise<Map<string, ExternalRecord>>
 const inFlightExternalClaims = new Set<string>();
 
 /**
- * Takes an email for processing. Returns false when it is finished, out of attempts,
- * or still being worked on. A failed or abandoned attempt can be claimed again.
+ * Takes an email for processing and returns the attempt number: 1 first, 2 or 3 for a retry.
+ * Returns 0 when it is finished, out of attempts, or still being worked on.
+ * A failed or abandoned attempt can be claimed again.
  */
-export async function claimExternalId(externalId: string): Promise<boolean> {
+export async function claimExternalIdAttempt(externalId: string): Promise<number> {
   const normId = String(externalId);
   if (inFlightExternalClaims.has(normId)) {
-    return false;
+    return 0;
   }
   inFlightExternalClaims.add(normId);
 
@@ -1343,7 +1370,7 @@ export async function claimExternalId(externalId: string): Promise<boolean> {
     const decision = decideClaim((await getExternalRecords()).get(normId), Date.now());
     if (!decision.claim) {
       inFlightExternalClaims.delete(normId);
-      return false;
+      return 0;
     }
 
     const { attempt, rowNumber } = decision;
@@ -1379,15 +1406,16 @@ export async function claimExternalId(externalId: string): Promise<boolean> {
       );
     }
 
-    return true;
+    return attempt;
   } catch (err) {
     inFlightExternalClaims.delete(normId);
     throw err;
   }
 }
 
-export function releaseExternalId(externalId: string): void {
-  inFlightExternalClaims.delete(String(externalId));
+/** Like claimExternalIdAttempt, for callers that only need to know whether they got it. */
+export async function claimExternalId(externalId: string): Promise<boolean> {
+  return (await claimExternalIdAttempt(externalId)) > 0;
 }
 
 export async function hasProcessedExternalId(
