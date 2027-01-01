@@ -16,7 +16,7 @@ flowchart LR
     O -. calendar, to-dos, email .-> M["'That's one<br/>for Muse'"]
 ```
 
-> *"log lunch $14 and split the $60 dinner with Sam"* → two tool calls, one message, both undoable.
+> *"log lunch $14 and split the $60 dinner with Sam"* → two tool calls, one message.
 
 ## What it does
 
@@ -56,7 +56,7 @@ The split removed about 17,000 lines. Gmail access dropped to read-only, Google 
 ## Design choices
 
 - **Fast where it can be.** Slash commands, buttons, cron jobs and plain `weight x reps` logging skip the model entirely.
-- **Safe by design.** Single-user: anyone but the owner is ignored before any Sheets call. Verified webhooks, Zod-validated tool inputs, confirmation tokens for destructive actions, soft deletes and an undo button on every change. Gmail access is read-only.
+- **Safe by design.** Single-user: anyone but the owner is ignored before any Sheets call. Verified webhooks, Zod-validated tool inputs, a confirmation step before a transaction is deleted from the menu, soft deletes, and an undo button on logged, edited and deleted transactions, logged workouts and recurring runs. Gmail access is read-only.
 - **Cost-aware.** Haiku reads the payment emails, Sonnet orchestrates and reads photos, and Opus steps in only when Sonnet fails. `/credits` warns at 10% and 5% of the Claude balance left.
 - **Stateless.** State lives in Google Sheets, so it runs happily on cold-start serverless functions.
 
