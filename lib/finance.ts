@@ -766,17 +766,18 @@ export async function listRecentTransactions(
   return collectedBatches.flat();
 }
 
+/** Finds a matching row within `withinDays` of `referenceTimeMs`, which defaults to now. */
 export async function findRecentDuplicateTransaction(
   merchant: string,
   amount: number,
   type: "income" | "expense",
-  withinDays = 14
+  withinDays = 14,
+  referenceTimeMs: number = Date.now()
 ): Promise<FinanceTransaction | null> {
   const normalizedMerchant = merchant.trim().toLowerCase();
   if (!normalizedMerchant) return null;
 
   const transactions = await listRecentTransactions(50);
-  const now = Date.now();
   const windowMs = withinDays * 24 * 60 * 60 * 1000;
 
   for (let i = transactions.length - 1; i >= 0; i--) {
@@ -791,7 +792,7 @@ export async function findRecentDuplicateTransaction(
     const txnDate = parseSingaporeTimestamp(txn.timestamp);
     if (!txnDate) continue;
 
-    if (Math.abs(now - txnDate.getTime()) <= windowMs) {
+    if (Math.abs(referenceTimeMs - txnDate.getTime()) <= windowMs) {
       return txn;
     }
   }

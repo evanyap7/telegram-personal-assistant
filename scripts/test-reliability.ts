@@ -11,7 +11,13 @@
 import assert from "node:assert/strict";
 import { describeWorkoutContext } from "../lib/agent/ego-prompt";
 import { resolveFailureReply } from "../lib/agent/ego-reply";
-import { STALE_PROCESSING_MS, UPDATE_LOG_CAP, invalidateSheetCache, isStaleProcessing } from "../lib/finance";
+import {
+  STALE_PROCESSING_MS,
+  UPDATE_LOG_CAP,
+  formatSingaporeTimestamp,
+  invalidateSheetCache,
+  isStaleProcessing,
+} from "../lib/finance";
 import { timeStage } from "../lib/timing";
 import {
   REPORT_COOLDOWN_MS,
@@ -76,6 +82,46 @@ async function withFetch<T>(
 }
 
 const ok = () => new Response(JSON.stringify({ ok: true, result: {} }), { status: 200 });
+
+/** A Claude API response whose reply is the given text. */
+const claudeReply = (text: string) =>
+  new Response(
+    JSON.stringify({
+      type: "message",
+      id: "msg_test",
+      role: "assistant",
+      model: "test-model",
+      content: [{ type: "text", text }],
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+    { status: 200, headers: { "content-type": "application/json" } }
+  );
+
+/** Keeps expected error logs and timing lines out of the test output. Passes the errors to `run`. */
+async function withMutedConsole<T>(run: (errors: string[]) => Promise<T>): Promise<T> {
+  const { error, log } = console;
+  const errors: string[] = [];
+  console.error = (...args: unknown[]) => errors.push(args.map(String).join(" "));
+  console.log = () => {};
+  try {
+    return await run(errors);
+  } finally {
+    Object.assign(console, { error, log });
+  }
+}
+
+/** Runs with Date.now() fixed at the given time. */
+async function withClockAt<T>(nowMs: number, run: () => Promise<T>): Promise<T> {
+  const original = Date.now;
+  Date.now = () => nowMs;
+  try {
+    return await run();
+  } finally {
+    Date.now = original;
+  }
+}
 
 /** Replaces the cached Gmail client's message methods, so nothing reaches Google. */
 function installFakeGmail(methods: Record<string, unknown>) {
@@ -155,9 +201,7 @@ async function main() {
     assert.ok(UPDATE_LOG_CAP >= 100 && UPDATE_LOG_CAP <= 2000);
   });
   await test("timeStage measures duration and returns result", async () => {
-    const res = await timeStage("dedupe", async () => {
-      return 42;
-    });
+    const res = await withMutedConsole(() => timeStage("dedupe", async () => 42));
     assert.equal(res, 42);
   });
 
@@ -403,36 +447,19 @@ async function main() {
     const rows: string[][] = [];
     installFakeSheets(rows);
 
-    const aiReply = (call: FetchCall) => {
-      const text = call.body.includes(subjects.garbled) ? "Sorry, no idea" : '{"isTransaction":false}';
-      return new Response(
-        JSON.stringify({
-          type: "message",
-          id: "msg_test",
-          role: "assistant",
-          model: "test-model",
-          content: [{ type: "text", text }],
-          stop_reason: "end_turn",
-          stop_sequence: null,
-          usage: { input_tokens: 1, output_tokens: 1 },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } }
-      );
-    };
-    // The broken email is logged as an error on purpose; keep it out of the test output.
-    const originalConsoleError = console.error;
-    const errors: string[] = [];
-    console.error = (...args: unknown[]) => errors.push(args.map(String).join(" "));
+    const aiReply = (call: FetchCall) =>
+      claudeReply(call.body.includes(subjects.garbled) ? "Sorry, no idea" : '{"isTransaction":false}');
     try {
-      const result = await withFetch(aiReply, () =>
-        syncEmailTransactions({ messageIds: ["broken", "garbled", "receipt", "promo"] })
-      );
-      assert.deepEqual(result, { scanned: 4, logged: 0, items: [] });
+      await withMutedConsole(async (errors) => {
+        const result = await withFetch(aiReply, () =>
+          syncEmailTransactions({ messageIds: ["broken", "garbled", "receipt", "promo"] })
+        );
+        assert.deepEqual(result, { scanned: 4, logged: 0, items: [] });
+        assert.deepEqual(errors, ["Failed to process Gmail message broken: Error: gmail down"]);
+      });
     } finally {
-      console.error = originalConsoleError;
       delete process.env.ANTHROPIC_API_KEY;
     }
-    assert.deepEqual(errors, ["Failed to process Gmail message broken: Error: gmail down"]);
 
     const recorded = Object.fromEntries(rows.map((row) => [row[0], [row[1], row[4]]]));
     assert.deepEqual(recorded, {
@@ -443,20 +470,29 @@ async function main() {
     });
   });
 
-  // First attempt at a bank alert: the ledger row is written, then marking the email as done fails.
-  const failAfterLedgerWrite = async () => {
-    const body = "PayLah! Transaction Ref: ABC123 Amount: SGD 5.00 To: Toast Box";
-    installFakeGmail({
-      get: async () => ({
-        data: {
-          internalDate: "1798800000000",
-          payload: {
-            headers: [{ name: "Subject", value: "Transaction Alerts" }],
-            body: { data: Buffer.from(body).toString("base64url") },
-          },
+  // A bank alert that carries no date of its own, received on 1 Jan 2027 at 6:40 PM.
+  const ALERT_RECEIVED_AT = 1798800000000;
+  const bankAlert = async () => ({
+    data: {
+      internalDate: String(ALERT_RECEIVED_AT),
+      payload: {
+        headers: [{ name: "Subject", value: "Transaction Alerts" }],
+        body: {
+          data: Buffer.from("PayLah! Transaction Ref: ABC123 Amount: SGD 5.00 To: Toast Box").toString("base64url"),
         },
-      }),
-    });
+      },
+    },
+  });
+  const syncBankAlert = (responder: (call: FetchCall) => Response = ok) =>
+    withMutedConsole(() =>
+      withFetch(responder, async (calls) => {
+        const { logged } = await syncEmailTransactions({ messageIds: ["m1"] });
+        return { logged, cards: calls.filter((call) => call.url.includes("api.telegram.org")).length };
+      })
+    );
+  // First attempt: the ledger row is written, then marking the email as done fails.
+  const failAfterLedgerWrite = async () => {
+    installFakeGmail({ get: bankAlert });
     const rows: string[][] = [];
     const ledger: string[][] = [];
     installFakeSheets(rows, ledger);
@@ -473,40 +509,27 @@ async function main() {
         return update(params);
       },
     });
-    const { logged } = await retryBankAlert();
+    const { logged } = await syncBankAlert();
     assert.equal(logged, 0);
     assert.equal(rows[0][1], "failed");
     assert.deepEqual(ledger.map((row) => row[0]), ["txn_gmail_m1"]);
     return { rows, ledger };
   };
-  // Failed attempts are logged as errors on purpose; keep them out of the test output.
-  const retryBankAlert = async () => {
-    const originalConsoleError = console.error;
-    console.error = () => {};
-    try {
-      return await withFetch(ok, async (calls) => {
-        const { logged } = await syncEmailTransactions({ messageIds: ["m1"] });
-        return { logged, cards: calls.length };
-      });
-    } finally {
-      console.error = originalConsoleError;
-    }
-  };
 
   await test("a bank alert retried after its ledger row was written is not logged twice", async () => {
     const { rows, ledger } = await failAfterLedgerWrite();
-    assert.deepEqual(await retryBankAlert(), { logged: 0, cards: 0 });
+    assert.deepEqual(await syncBankAlert(), { logged: 0, cards: 0 });
     assert.equal(ledger.length, 1);
     assert.equal(rows[0][1], "completed");
-    assert.match(rows[0][4], /\(Txn: txn_gmail_m1\)/);
+    assert.equal(rows[0][4], "Already logged on an earlier attempt (Txn: txn_gmail_m1)");
   });
   await test("a retried bank alert whose ledger row was deleted is not logged again", async () => {
     const { rows, ledger } = await failAfterLedgerWrite();
     ledger[0][7] = "deleted";
-    assert.deepEqual(await retryBankAlert(), { logged: 0, cards: 0 });
+    assert.deepEqual(await syncBankAlert(), { logged: 0, cards: 0 });
     assert.equal(ledger.length, 1);
     assert.equal(rows[0][1], "completed");
-    assert.match(rows[0][4], /\(Txn: txn_gmail_m1\)/);
+    assert.equal(rows[0][4], "Already logged on an earlier attempt (Txn: txn_gmail_m1)");
   });
   await test("a retried bank alert logs nothing when the ledger cannot be read", async () => {
     const { rows, ledger } = await failAfterLedgerWrite();
@@ -522,10 +545,58 @@ async function main() {
         return get(params);
       },
     });
-    assert.deepEqual(await retryBankAlert(), { logged: 0, cards: 0 });
+    assert.deepEqual(await syncBankAlert(), { logged: 0, cards: 0 });
     assert.equal(readFailed, true);
     assert.equal(ledger.length, 1);
     assert.equal(rows[0][1], "failed");
+  });
+
+  await test("a retried email that was already logged is not reported when it reads badly", async () => {
+    const { rows, ledger } = await failAfterLedgerWrite();
+    installFakeGmail({
+      get: async () => ({ data: { payload: { headers: [{ name: "Subject", value: "Hello" }] } } }),
+    });
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    try {
+      const result = await syncBankAlert((call) =>
+        call.url.includes("api.telegram.org") ? ok() : claudeReply("Sorry, no idea")
+      );
+      assert.deepEqual(result, { logged: 0, cards: 0 });
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+    }
+    assert.equal(ledger.length, 1);
+    assert.deepEqual([rows[0][1], rows[0][4]], [
+      "completed",
+      "Already logged on an earlier attempt (Txn: txn_gmail_m1)",
+    ]);
+  });
+  await test("a late retry of a bank alert skips a payment Apple Wallet already logged", async () => {
+    const rows: string[][] = [];
+    const walletTime = formatSingaporeTimestamp(ALERT_RECEIVED_AT - 2 * 60_000);
+    const ledger = [
+      ["txn_wallet", walletTime, "expense", "5", "SGD", "Food", "Toast Box (Apple Pay)", "active", ""],
+    ];
+    installFakeSheets(rows, ledger);
+
+    installFakeGmail({
+      get: async () => {
+        throw new Error("gmail down");
+      },
+    });
+    await withClockAt(ALERT_RECEIVED_AT + 60_000, () => syncBankAlert());
+    assert.equal(rows[0][1], "failed");
+
+    installFakeGmail({ get: bankAlert });
+    const retry = await withClockAt(ALERT_RECEIVED_AT + 6 * 60 * 60_000, () => syncBankAlert());
+    assert.deepEqual(retry, { logged: 0, cards: 0 });
+    assert.deepEqual(ledger.map((row) => row[0]), ["txn_wallet"]);
+    assert.equal(rows[0][1], "completed");
+    assert.match(rows[0][4], /^Skipped duplicate/);
+  });
+  await test("a payment email with no date is logged at the time it arrived", async () => {
+    const { ledger } = await failAfterLedgerWrite();
+    assert.equal(ledger[0][1], "01 Jan 2027 @ 6:40 PM");
   });
 
   await test("emailLedgerId gives each email one fixed ledger id", () => {

@@ -785,6 +785,16 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
       if (attempt === 0) return null;
 
       try {
+        const ledgerId = emailLedgerId(messageId);
+        // An earlier attempt may have written the ledger row and died before recording it.
+        if (attempt > 1 && (await findTransactionRowById(ledgerId))) {
+          await markExternalIdProcessed(
+            externalId,
+            `Already logged on an earlier attempt (Txn: ${ledgerId})`
+          );
+          return null;
+        }
+
         const msgRes = await gmail.users.messages.get({
           userId: "me",
           id: messageId,
@@ -821,24 +831,13 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
 
           const internalDate = msgRes.data.internalDate;
           const receivedAt = internalDate ? Number(internalDate) : NaN;
-          const dateObj = resolveTransactionDate(
-            parsed.date,
-            Number.isFinite(receivedAt) ? receivedAt : null
-          );
-
-          const ledgerId = emailLedgerId(messageId);
-          const processedDetails = (transactionId: string) =>
-            `${paymentMethod} ${type}: ${currency} ${amount} at ${merchant} (Txn: ${transactionId})`;
-
-          // An earlier attempt may have written the ledger row and died before recording it.
-          if (attempt > 1 && (await findTransactionRowById(ledgerId))) {
-            await markExternalIdProcessed(externalId, processedDetails(ledgerId));
-            return null;
-          }
+          const receivedAtMs = Number.isFinite(receivedAt) ? receivedAt : null;
+          const dateObj = resolveTransactionDate(parsed.date, receivedAtMs);
 
           // Deduplication:
           // For bank alerts (PayLah, PayNow, GIRO), check within a tight 30-minute window (0.02 days).
           // For receipts/invoices/orders, check a 14-day window.
+          // Measured from when the email arrived, so a late retry still sees the same payment.
           const isBankAlert =
             paymentMethod.toLowerCase().includes("paylah") ||
             paymentMethod.toLowerCase().includes("paynow") ||
@@ -849,7 +848,8 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             merchant,
             amount,
             type,
-            duplicateWindowDays
+            duplicateWindowDays,
+            receivedAtMs ?? undefined
           );
 
           if (duplicate) {
@@ -893,7 +893,10 @@ export async function syncPayLahTransactions(options?: SyncPayLahOptions): Promi
             transactionId: ledgerId,
           });
 
-          await markExternalIdProcessed(externalId, processedDetails(result.transactionId));
+          await markExternalIdProcessed(
+            externalId,
+            `${paymentMethod} ${type}: ${currency} ${amount} at ${merchant} (Txn: ${result.transactionId})`
+          );
 
           // Send Telegram notification (clean format, no technical IDs shown)
           const allowedUserId = Number(process.env.TELEGRAM_ALLOWED_USER_ID);
