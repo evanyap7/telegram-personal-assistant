@@ -4,6 +4,15 @@ import { maskSensitiveFinancialData } from "./security";
 import { parseSingaporeDate } from "./date-parser";
 import { getMonthlyBudgetStatus, type MonthlyBudgetStatus } from "./budget";
 import { isShortLivedUpdateId } from "./update-log-ids";
+import {
+  decideClaim,
+  failureStatus,
+  formatAttempt,
+  parseExternalRecords,
+  selectRowsToTrim,
+  type EmailClaimStatus,
+  type ExternalRecord,
+} from "./email-claims";
 import { timeStage } from "./timing";
 
 export { getMonthlyBudgetStatus, type MonthlyBudgetStatus };
@@ -1207,15 +1216,11 @@ export async function capUpdateLogSheet(
   const response = await withExponentialBackoff(() =>
     sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: `${UPDATE_LOG_SHEET}!A2:A`,
+      range: `${UPDATE_LOG_SHEET}!A2:C`,
     })
   );
 
-  const rows = response.data.values ?? [];
-  if (rows.length <= maxRows) return 0;
-
-  const excess = rows.length - maxRows;
-  const rowNumbers = Array.from({ length: excess }, (_, i) => i + 2);
+  const rowNumbers = selectRowsToTrim(response.data.values ?? [], maxRows, Date.now());
 
   await deleteSheetRows({
     spreadsheetId,
@@ -1223,7 +1228,7 @@ export async function capUpdateLogSheet(
     rowNumbers,
   });
 
-  return excess;
+  return rowNumbers.length;
 }
 
 export async function hasProcessedUpdate(updateId: number): Promise<boolean> {
@@ -1303,8 +1308,27 @@ export async function getProcessedExternalIds(): Promise<Set<string>> {
   return new Set(existingIds.map((row) => String(row[0])));
 }
 
+/** Every UpdateLog row keyed by id, with its status and attempt count. */
+export async function getExternalRecords(): Promise<Map<string, ExternalRecord>> {
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+
+  const response = await withExponentialBackoff(() =>
+    sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: `${UPDATE_LOG_SHEET}!A2:F`,
+    })
+  );
+
+  return parseExternalRecords(response.data.values ?? []);
+}
+
 const inFlightExternalClaims = new Set<string>();
 
+/**
+ * Takes an email for processing. Returns false when it is finished, out of attempts,
+ * or still being worked on. A failed or abandoned attempt can be claimed again.
+ */
 export async function claimExternalId(externalId: string): Promise<boolean> {
   const normId = String(externalId);
   if (inFlightExternalClaims.has(normId)) {
@@ -1316,31 +1340,44 @@ export async function claimExternalId(externalId: string): Promise<boolean> {
     const sheets = getSheetsClient();
     const spreadsheetId = getSpreadsheetId();
 
-    const response = await withExponentialBackoff(() =>
-      sheets.spreadsheets.values.get({
-        spreadsheetId,
-        range: `${UPDATE_LOG_SHEET}!A2:A`,
-      })
-    );
-
-    const existingIds = response.data.values ?? [];
-    const alreadyExists = existingIds.some((row) => row[0] === normId);
-    if (alreadyExists) {
+    const decision = decideClaim((await getExternalRecords()).get(normId), Date.now());
+    if (!decision.claim) {
       inFlightExternalClaims.delete(normId);
       return false;
     }
 
-    const now = new Date().toISOString();
-    await withExponentialBackoff(() =>
-      sheets.spreadsheets.values.append({
-        spreadsheetId,
-        range: `${UPDATE_LOG_SHEET}!A:F`,
-        valueInputOption: "USER_ENTERED",
-        requestBody: {
-          values: [[normId, "processing", now, "", "Sync in progress", ""]],
-        },
-      })
-    );
+    const { attempt, rowNumber } = decision;
+    const claimCells = [
+      "processing",
+      new Date().toISOString(),
+      "",
+      "Sync in progress",
+      formatAttempt(attempt),
+    ];
+
+    if (rowNumber === null) {
+      await withExponentialBackoff(() =>
+        sheets.spreadsheets.values.append({
+          spreadsheetId,
+          range: `${UPDATE_LOG_SHEET}!A:F`,
+          valueInputOption: "USER_ENTERED",
+          requestBody: {
+            values: [[normId, ...claimCells]],
+          },
+        })
+      );
+    } else {
+      await withExponentialBackoff(() =>
+        sheets.spreadsheets.values.update({
+          spreadsheetId,
+          range: `${UPDATE_LOG_SHEET}!B${rowNumber}:F${rowNumber}`,
+          valueInputOption: "USER_ENTERED",
+          requestBody: {
+            values: [claimCells],
+          },
+        })
+      );
+    }
 
     return true;
   } catch (err) {
@@ -1426,6 +1463,105 @@ export async function markExternalIdProcessed(
       })
     );
   }
+}
+
+/**
+ * Writes an unsuccessful outcome to the email's row, or appends one if it has none.
+ * Column F is only rewritten when attemptCell is given.
+ * RAW, because the reason can quote email text and must never be read as a formula.
+ */
+async function writeUnresolvedEmail(
+  externalId: string,
+  record: ExternalRecord | undefined,
+  status: EmailClaimStatus,
+  reason: string,
+  attemptCell?: string
+): Promise<void> {
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+  const now = new Date().toISOString();
+  const startedAt = record?.startedAt ?? null;
+  const cells = [
+    status,
+    startedAt === null ? now : new Date(startedAt).toISOString(),
+    now,
+    reason.slice(0, 300),
+  ];
+
+  if (!record) {
+    await withExponentialBackoff(() =>
+      sheets.spreadsheets.values.append({
+        spreadsheetId,
+        range: `${UPDATE_LOG_SHEET}!A:F`,
+        valueInputOption: "RAW",
+        requestBody: {
+          values: [[externalId, ...cells, attemptCell ?? formatAttempt(1)]],
+        },
+      })
+    );
+    return;
+  }
+
+  const { rowNumber } = record;
+  const lastColumn = attemptCell === undefined ? "E" : "F";
+  await withExponentialBackoff(() =>
+    sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `${UPDATE_LOG_SHEET}!B${rowNumber}:${lastColumn}${rowNumber}`,
+      valueInputOption: "RAW",
+      requestBody: {
+        values: [attemptCell === undefined ? cells : [...cells, attemptCell]],
+      },
+    })
+  );
+}
+
+/** Records a failed attempt. Returns "needs_review" once the email is out of attempts. */
+export async function markExternalIdFailed(
+  externalId: string,
+  reason: string
+): Promise<"failed" | "needs_review"> {
+  const normId = String(externalId);
+  inFlightExternalClaims.delete(normId);
+
+  const record = (await getExternalRecords()).get(normId);
+  const attempts = record?.attempts ?? 1;
+  const status = failureStatus(attempts);
+  await writeUnresolvedEmail(normId, record, status, reason, formatAttempt(attempts));
+  return status;
+}
+
+/** Stops retrying an email that another attempt would not fix. */
+export async function markExternalIdNeedsReview(
+  externalId: string,
+  reason: string
+): Promise<void> {
+  const normId = String(externalId);
+  inFlightExternalClaims.delete(normId);
+
+  const record = (await getExternalRecords()).get(normId);
+  await writeUnresolvedEmail(normId, record, "needs_review", reason);
+}
+
+/** Records that the owner has been told about an email, so it is not reported twice. */
+export async function markExternalIdAlerted(externalId: string): Promise<void> {
+  const record = (await getExternalRecords()).get(String(externalId));
+  if (!record) return;
+
+  const sheets = getSheetsClient();
+  const spreadsheetId = getSpreadsheetId();
+  const status: EmailClaimStatus = "alerted";
+
+  await withExponentialBackoff(() =>
+    sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: `${UPDATE_LOG_SHEET}!B${record.rowNumber}`,
+      valueInputOption: "RAW",
+      requestBody: {
+        values: [[status]],
+      },
+    })
+  );
 }
 
 const inFlightStartedUpdateIds = new Set<number>();
@@ -1543,8 +1679,8 @@ export async function markUpdateFailed(
 /**
  * Prunes UpdateLog rows that only exist for short-term idempotency:
  * numeric Telegram and app update IDs (Telegram stops retrying within a day) and
- * leave-now notice keys. External receipt IDs (Gmail message IDs etc.) are
- * kept forever because they prevent old receipts from being imported twice.
+ * leave-now notice keys. If more than maxRows remain, the oldest rows go too, except
+ * recent email rows: they prevent receipts from being imported twice.
  */
 export async function pruneUpdateLog(
   daysToKeep = 7,
@@ -1573,17 +1709,12 @@ export async function pruneUpdateLog(
     }
   });
 
-  const remainingCount = rows.length - pruneRowNumbers.size;
-  if (remainingCount > maxRows) {
-    const excess = remainingCount - maxRows;
-    let added = 0;
-    for (let i = 0; i < rows.length && added < excess; i++) {
-      const rowNum = i + 2;
-      if (!pruneRowNumbers.has(rowNum)) {
-        pruneRowNumbers.add(rowNum);
-        added++;
-      }
-    }
+  const kept = rows
+    .map((row, index) => ({ row, rowNumber: index + 2 }))
+    .filter(({ rowNumber }) => !pruneRowNumbers.has(rowNumber));
+  // selectRowsToTrim numbers rows by position in the list it is given, so map back to the sheet.
+  for (const position of selectRowsToTrim(kept.map(({ row }) => row), maxRows, Date.now())) {
+    pruneRowNumbers.add(kept[position - 2].rowNumber);
   }
 
   await deleteSheetRows({
