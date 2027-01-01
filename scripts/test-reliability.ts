@@ -21,7 +21,8 @@ import {
   shouldReport,
 } from "../lib/report-error";
 import { redactForPersistence } from "../lib/chat-history";
-import { sendTelegramMessage } from "../lib/telegram";
+import { answerTelegramCallback, sendTelegramMessage } from "../lib/telegram";
+import { getNotificationHeader, parseEmailTransactionRegex } from "../lib/paylah-sync";
 
 let passed = 0;
 let failed = 0;
@@ -180,6 +181,84 @@ async function main() {
         assert.equal(calls.length, 2);
       }
     );
+  });
+
+  const dropped = () =>
+    new TypeError("fetch failed", {
+      cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+    });
+  await test("a dropped Telegram connection is retried", async () => {
+    await withFetch(
+      (_call, index) => {
+        if (index === 0) throw dropped();
+        return ok();
+      },
+      async (calls) => {
+        await answerTelegramCallback("cb", "Expense removed!");
+        assert.equal(calls.length, 2);
+      }
+    );
+  });
+  await test("a lasting Telegram outage gives up and names the method and cause", async () => {
+    await withFetch(
+      () => {
+        throw dropped();
+      },
+      async (calls) => {
+        await assert.rejects(
+          answerTelegramCallback("cb"),
+          /Telegram answerCallbackQuery failed: fetch failed \(ECONNRESET\)/
+        );
+        assert.equal(calls.length, 3);
+      }
+    );
+  });
+  await test("a Telegram timeout is not retried", async () => {
+    await withFetch(
+      () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      },
+      async (calls) => {
+        await assert.rejects(sendTelegramMessage(1, "hi"), /timeout/);
+        assert.equal(calls.length, 1);
+      }
+    );
+  });
+
+  const fairPriceSubject = "Your FairPrice Group app receipt";
+  const fairPriceBody = (summary: string) =>
+    `Your FairPrice Group receipt Your payment is complete Hi Alex, This is your summary for Payment Ref. C-12345678 . Summary ${summary} Apple Pay (**** 1234) Total savings $0.73 View purchase details Note: Do not reply to this email. For further assistance, please visit our Help Center .`;
+  await test("FairPrice receipt: merchant, method and reference", () => {
+    const parsed = parseEmailTransactionRegex(
+      fairPriceSubject,
+      fairPriceBody("Total $6.57 Paid By $6.57")
+    );
+    assert.equal(parsed?.merchant, "FairPrice");
+    assert.equal(parsed?.amount, 6.57);
+    assert.equal(parsed?.paymentMethod, "Apple Pay");
+    assert.equal(parsed?.referenceNumber, "C-12345678");
+  });
+  await test("FairPrice receipt: logs what was paid, not a discount or pre-promo total", () => {
+    const amount = (summary: string) =>
+      parseEmailTransactionRegex(fairPriceSubject, fairPriceBody(summary))?.amount;
+    assert.equal(amount("Discounts 20% Off Discount PP -$1.70 Total $6.80 Paid By $6.80"), 6.8);
+    assert.equal(amount("Total $3.85 PromoCode: ABC123 -$3.75 Paid By $0.10"), 0.1);
+    assert.equal(amount("Total $1,234.50 Paid By $1,234.50"), 1234.5);
+  });
+  await test("'Do not reply to this email' is never taken as a merchant", () => {
+    assert.equal(
+      parseEmailTransactionRegex("Your receipt", "Total $5.00 paid. Do not reply to this email. Thanks"),
+      null
+    );
+  });
+  await test("card alerts still parse their merchant", () => {
+    const parsed = parseEmailTransactionRegex("Card alert", "SGD 12.30 was charged at Toast Box on 01 Jan");
+    assert.equal(parsed?.merchant, "Toast Box");
+    assert.equal(parsed?.amount, 12.3);
+  });
+  await test("paying with Apple Pay does not make it an Apple receipt", () => {
+    assert.doesNotMatch(getNotificationHeader("FairPrice", "Apple Pay", "expense"), /Apple/);
+    assert.match(getNotificationHeader("Apple", "Credit Card", "expense"), /Apple Receipt/);
   });
 
   console.log(`\n  ${passed} passed, ${failed} failed\n`);
