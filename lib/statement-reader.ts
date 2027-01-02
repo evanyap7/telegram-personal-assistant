@@ -17,6 +17,29 @@ export interface StatementRead {
   openingBalance?: number;
   closingBalance?: number;
   rows: StatementRow[];
+  /** Rows the model returned that could not be used (a bad date or amount). */
+  unreadableRows: number;
+}
+
+/** The only categories a statement row may carry into the ledger. */
+export const STATEMENT_CATEGORIES = [
+  "Dining",
+  "Transport",
+  "Groceries",
+  "Shopping",
+  "Entertainment",
+  "Health",
+  "Education",
+  "Utilities",
+  "Subscriptions",
+  "Salary",
+  "Other",
+] as const;
+
+/** Maps anything the model wrote to a known category, so free text never reaches the sheet. */
+export function normaliseCategory(value: string): string {
+  const wanted = value.trim().toLowerCase();
+  return STATEMENT_CATEGORIES.find((category) => category.toLowerCase() === wanted) ?? "Other";
 }
 
 export type StatementReadResult =
@@ -34,10 +57,10 @@ export class StatementTooLongError extends Error {
 const rowSchema = z.object({
   d: z.string().date(),
   t: z.string().min(1).max(200),
-  a: z.number().positive(),
+  a: z.number().nonnegative(),
   o: z.boolean(),
   i: z.boolean(),
-  c: z.string().min(1).max(50),
+  c: z.string().max(50),
 });
 
 const replySchema = z.discriminatedUnion("kind", [
@@ -50,7 +73,8 @@ const replySchema = z.discriminatedUnion("kind", [
     periodEnd: z.string().date(),
     openingBalance: z.number().nullable().optional(),
     closingBalance: z.number().nullable().optional(),
-    rows: z.array(rowSchema).max(MAX_STATEMENT_ROWS),
+    // Rows are checked one by one below, so a single odd row does not sink the statement.
+    rows: z.array(z.unknown()),
   }),
   z.object({
     kind: z.literal("not_statement"),
@@ -79,14 +103,29 @@ export function parseStatementReply(text: string): StatementReadResult {
     return { kind: "not_statement", message: parsed.message };
   }
 
-  const rows: StatementRow[] = parsed.rows.map((row) => ({
-    date: row.d,
-    description: row.t.trim(),
-    amount: row.a,
-    direction: row.o ? "out" : "in",
-    internal: row.i,
-    category: row.c.trim(),
-  }));
+  if (parsed.rows.length > MAX_STATEMENT_ROWS) {
+    throw new StatementTooLongError();
+  }
+
+  const rows: StatementRow[] = [];
+  let unreadableRows = 0;
+  for (const raw of parsed.rows) {
+    const row = rowSchema.safeParse(raw);
+    if (!row.success) {
+      unreadableRows++;
+      continue;
+    }
+    // A zero row moves no money, so there is nothing to compare.
+    if (row.data.a === 0) continue;
+    rows.push({
+      date: row.data.d,
+      description: row.data.t.trim(),
+      amount: row.data.a,
+      direction: row.data.o ? "out" : "in",
+      internal: row.data.i,
+      category: normaliseCategory(row.data.c),
+    });
+  }
 
   // The period decides which ledger rows are loaded, so it must cover every row even if
   // the model misread the printed dates.
@@ -108,6 +147,7 @@ export function parseStatementReply(text: string): StatementReadResult {
       openingBalance: parsed.openingBalance ?? undefined,
       closingBalance: parsed.closingBalance ?? undefined,
       rows,
+      unreadableRows,
     },
   };
 }

@@ -15,9 +15,12 @@ import {
   addTransactionsBatch,
   findExistingTransactionIds,
   getSingaporeDateString,
+  getTransactionById,
   listTransactionsBetween,
   markUpdateCompleted,
+  markUpdateStarted,
   parseSingaporeTimestamp,
+  softDeleteDuplicateTransactions,
   updateTransaction,
   type FinanceTransaction,
   type TransactionInput,
@@ -33,35 +36,42 @@ import { registerUndoAction } from "./undo";
 import { reportError } from "./report-error";
 import { maskSensitiveFinancialData } from "./security";
 import {
+  SAME_MERCHANT_SCORE,
   checkStatementTotals,
   ledgerWindow,
-  SAME_MERCHANT_SCORE,
   merchantSimilarity,
   reconcileStatement,
   type LedgerRow,
   type ReconcileResult,
+  type StatementRow,
   type TotalsStatus,
 } from "./statement-match";
 import {
   StatementTooLongError,
   isEncryptedPdf,
   looksLikePdf,
+  normaliseCategory,
   readStatementPdf,
   type StatementRead,
   type StatementReadResult,
 } from "./statement-reader";
 
 export const RECONCILE_ACTION = "recon";
-/** Listed rows each get a button, and the whole message must fit one Telegram message. */
-export const MAX_MISSING_LISTED = 25;
-export const MAX_MISMATCH_LISTED = 10;
+/** Rows kept in the saved list. Button data carries a two-digit index, so 100 is the ceiling. */
+export const MAX_MISSING_STORED = 100;
+export const MAX_MISMATCH_STORED = 30;
+/** Rows shown at once, each with a button. The next ones surface as these are handled. */
+export const MAX_MISSING_SHOWN = 15;
+export const MAX_MISMATCH_SHOWN = 5;
+export const MAX_AMOUNT_ONLY_SHOWN = 4;
+export const MAX_SKIPPED_SHOWN = 4;
 /** Telegram allows 4096 characters; an edit cannot be split across messages. */
 export const MAX_MESSAGE_LENGTH = 3900;
+/** A sheet cell holds 50,000 characters; the saved list must stay well inside that. */
+export const MAX_STATE_LENGTH = 45_000;
 
 const STORED_DESCRIPTION_LENGTH = 80;
-const SHOWN_DESCRIPTION_LENGTH = 30;
 const BUTTONS_PER_ROW = 5;
-const MISMATCH_LABELS = "ABCDEFGHIJ";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export interface MissingItem {
@@ -77,10 +87,22 @@ export interface MismatchItem {
   date: string;
   description: string;
   statementAmount: number;
+  direction: "out" | "in";
+  category: string;
   transactionId: string;
+  ledgerDate: string;
+  ledgerDescription: string;
   ledgerAmount: number;
   ledgerCurrency: string;
   done?: boolean;
+}
+
+/** A row shown for information only. `other` is the ledger row's name, where there is one. */
+export interface NoteRow {
+  date: string;
+  description: string;
+  amount: number;
+  other?: string;
 }
 
 /** What one reconcile found. Saved so the buttons still work on another server instance. */
@@ -90,19 +112,29 @@ export interface ReconcileState {
   periodStart: string;
   periodEnd: string;
   read: number;
+  /** Statement rows the reader could not use. */
+  unreadable: number;
   matched: number;
   /** Matched pairs whose names do not look alike: right amount and date, but weaker proof. */
   amountOnly: number;
   internal: number;
   ledgerOnly: number;
+  /** Ledger rows in the period's tabs whose date, type or amount could not be read. */
+  ledgerUnreadable: number;
   missingTotal: number;
   mismatchTotal: number;
   totals: TotalsStatus;
   totalsDifference: number;
   missing: MissingItem[];
   mismatched: MismatchItem[];
+  amountOnlyRows: NoteRow[];
+  skippedRows: NoteRow[];
+  /** Ledger rows already paired with a statement row, so a later tap cannot pair them again. */
+  usedLedgerIds: string[];
   closed?: boolean;
 }
+
+export type FixOutcome = "updated" | "gone" | "changed";
 
 export interface ReconcileDeps {
   send(chatId: number, text: string, keyboard?: InlineKeyboardMarkup): Promise<void>;
@@ -117,7 +149,7 @@ export interface ReconcileDeps {
   downloadPdf(fileId: string): Promise<Uint8Array>;
   readStatement(data: Uint8Array): Promise<StatementReadResult>;
   /** Active ledger rows in the date range. Must throw when the ledger cannot be read. */
-  loadLedger(from: string, to: string): Promise<LedgerRow[]>;
+  loadLedger(from: string, to: string): Promise<{ rows: LedgerRow[]; unreadable: number }>;
   /** The amount in the statement's currency, or undefined when no real rate is known. */
   convert(amount: number, from: string, to: string): Promise<number | undefined>;
   saveState(userId: number, state: ReconcileState): Promise<string>;
@@ -126,8 +158,16 @@ export interface ReconcileDeps {
   /** Which of these ledger ids already exist. Must throw when the ledger cannot be read. */
   existingIds(ids: string[]): Promise<Set<string>>;
   addRows(rows: TransactionInput[]): Promise<void>;
-  setAmount(transactionId: string, amount: number, currency: string): Promise<boolean>;
+  /** Removes extra copies of these ids, keeping one of each. Returns how many it removed. */
+  removeDuplicates(ids: string[]): Promise<number>;
+  /** Sets a ledger row to `next`, but only if it still holds `expected`. */
+  fixAmount(
+    transactionId: string,
+    expected: { amount: number; currency: string },
+    next: { amount: number; currency: string }
+  ): Promise<FixOutcome>;
   registerUndo(userId: number, action: UndoPayload): Promise<void>;
+  markStarted(updateId: number): Promise<void>;
   markCompleted(updateId: number, status: string): Promise<void>;
   report(event: string, error: unknown): Promise<void>;
 }
@@ -139,16 +179,28 @@ export function isPdfDocument(document: { mime_type?: string; file_name?: string
   );
 }
 
+function ownIdPrefix(token: string): string {
+  return `txn_stmt_${token}_`;
+}
+
 /**
  * The ledger id for a row added from a statement. It is fixed by the list and the row's
  * place in it, so a second tap finds the first tap's row instead of adding another.
  */
-export function statementRowId(token: string, index: number): string {
-  return `txn_stmt_${token}_${index}`;
+export function statementRowId(token: string, key: number | string): string {
+  return `${ownIdPrefix(token)}${key}`;
+}
+
+/** Account and reference numbers have no place in the ledger; keep only their last four digits. */
+function maskDigitRuns(text: string): string {
+  return text.replace(/\d[\d-]{5,}\d/g, (run) => {
+    const digits = run.replace(/\D/g, "");
+    return digits.length >= 7 ? `****${digits.slice(-4)}` : run;
+  });
 }
 
 function cleanText(text: string): string {
-  const cleaned = maskSensitiveFinancialData(text)
+  const cleaned = maskDigitRuns(maskSensitiveFinancialData(text))
     .replace(/\s+/g, " ")
     .trim()
     // The sheet would run bank text that starts like a formula, so drop those characters.
@@ -158,7 +210,8 @@ function cleanText(text: string): string {
 
 export function buildReconcileState(
   statement: StatementRead,
-  result: ReconcileResult
+  result: ReconcileResult,
+  ledgerUnreadable = 0
 ): ReconcileState {
   const totals = checkStatementTotals({
     accountType: statement.accountType,
@@ -167,40 +220,74 @@ export function buildReconcileState(
     rows: statement.rows,
   });
 
-  return {
+  const amountOnlyPairs = result.matched.filter(
+    (pair) =>
+      merchantSimilarity(pair.statement.description, pair.ledger.description) <
+      SAME_MERCHANT_SCORE
+  );
+
+  const state: ReconcileState = {
     account: cleanText(statement.account),
     currency: statement.currency,
     periodStart: statement.periodStart,
     periodEnd: statement.periodEnd,
     read: statement.rows.length,
+    unreadable: statement.unreadableRows,
     matched: result.matched.length,
-    amountOnly: result.matched.filter(
-      (pair) =>
-        merchantSimilarity(pair.statement.description, pair.ledger.description) <
-        SAME_MERCHANT_SCORE
-    ).length,
+    amountOnly: amountOnlyPairs.length,
     internal: result.internal.length,
     ledgerOnly: result.ledgerOnly.length,
+    ledgerUnreadable,
     missingTotal: result.missing.length,
     mismatchTotal: result.mismatched.length,
     totals: totals.status,
     totalsDifference: totals.difference,
-    missing: result.missing.slice(0, MAX_MISSING_LISTED).map((row) => ({
+    missing: result.missing.slice(0, MAX_MISSING_STORED).map((row) => ({
       date: row.date,
       description: cleanText(row.description),
       amount: row.amount,
       direction: row.direction,
-      category: row.category.trim() || "Other",
+      category: normaliseCategory(row.category),
     })),
-    mismatched: result.mismatched.slice(0, MAX_MISMATCH_LISTED).map((pair) => ({
+    mismatched: result.mismatched.slice(0, MAX_MISMATCH_STORED).map((pair) => ({
       date: pair.statement.date,
       description: cleanText(pair.statement.description),
       statementAmount: pair.statement.amount,
+      direction: pair.statement.direction,
+      category: normaliseCategory(pair.statement.category),
       transactionId: pair.ledger.transactionId,
+      ledgerDate: pair.ledger.date,
+      ledgerDescription: cleanText(pair.ledger.description),
       ledgerAmount: pair.ledger.amount,
       ledgerCurrency: pair.ledger.currency.toUpperCase(),
     })),
+    amountOnlyRows: amountOnlyPairs.slice(0, MAX_AMOUNT_ONLY_SHOWN).map((pair) => ({
+      date: pair.statement.date,
+      description: cleanText(pair.statement.description),
+      amount: pair.statement.amount,
+      other: cleanText(pair.ledger.description),
+    })),
+    skippedRows: result.internal.slice(0, MAX_SKIPPED_SHOWN).map((row) => ({
+      date: row.date,
+      description: cleanText(row.description),
+      amount: row.amount,
+    })),
+    usedLedgerIds: [...result.matched, ...result.mismatched].map(
+      (pair) => pair.ledger.transactionId
+    ),
   };
+
+  // Drop rows off the end of the lists until the saved copy fits one sheet cell. The totals
+  // keep the true counts, so the message still says how many are not listed.
+  while (
+    JSON.stringify(state).length > MAX_STATE_LENGTH &&
+    (state.missing.length > MAX_MISSING_SHOWN || state.mismatched.length > MAX_MISMATCH_SHOWN)
+  ) {
+    if (state.missing.length > MAX_MISSING_SHOWN) state.missing.pop();
+    else state.mismatched.pop();
+  }
+
+  return state;
 }
 
 function money(amount: number, currency: string): string {
@@ -223,10 +310,39 @@ function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function shown(description: string): string {
-  return description.length > SHOWN_DESCRIPTION_LENGTH
-    ? `${description.slice(0, SHOWN_DESCRIPTION_LENGTH - 1)}…`
-    : description;
+function shown(description: string, length: number): string {
+  return description.length > length ? `${description.slice(0, length - 1)}…` : description;
+}
+
+function openIndexes(items: Array<{ done?: boolean }>): number[] {
+  return items.flatMap((item, index) => (item.done ? [] : [index]));
+}
+
+/** The open rows on screen right now: the first few that have not been handled. */
+export function shownMissingIndexes(state: ReconcileState): number[] {
+  return openIndexes(state.missing).slice(0, MAX_MISSING_SHOWN);
+}
+
+export function shownMismatchIndexes(state: ReconcileState): number[] {
+  return openIndexes(state.mismatched).slice(0, MAX_MISMATCH_SHOWN);
+}
+
+/** Lines under a list: how many wait off screen, are handled, or never fitted in the list. */
+function listFooter(
+  total: number,
+  items: Array<{ done?: boolean }>,
+  shownCount: number
+): string[] {
+  const lines: string[] = [];
+  const waiting = openIndexes(items).length - shownCount;
+  const handled = items.length - openIndexes(items).length;
+  const unlisted = total - items.length;
+  if (waiting > 0) lines.push(`…${waiting} more will appear as you handle these.`);
+  if (handled > 0) lines.push(`✅ ${handled} handled.`);
+  if (unlisted > 0) {
+    lines.push(`${unlisted} more did not fit this list. Send the statement again after these.`);
+  }
+  return lines;
 }
 
 /** The whole reconcile as one plain-text message. Plain, because bank text is not ours to trust. */
@@ -237,7 +353,7 @@ export function formatReconcileMessage(state: ReconcileState): string {
     "",
     `${count(state.read, "row", "rows")} read`,
     state.amountOnly > 0
-      ? `• ${state.matched} already in your ledger (${state.amountOnly} matched on amount and date only, the names differ)`
+      ? `• ${state.matched} already in your ledger (${state.amountOnly} on amount and date only)`
       : `• ${state.matched} already in your ledger`,
   ];
 
@@ -261,48 +377,95 @@ export function formatReconcileMessage(state: ReconcileState): string {
   } else {
     lines.push("ℹ️ This statement gave me no closing balance to check my reading against.");
   }
+  if (state.unreadable > 0) {
+    lines.push(
+      `⚠️ ${count(state.unreadable, "statement row", "statement rows")} could not be read, so ${state.unreadable === 1 ? "it is" : "they are"} not compared.`
+    );
+  }
+  if (state.ledgerUnreadable > 0) {
+    lines.push(
+      `⚠️ ${count(state.ledgerUnreadable, "ledger row has", "ledger rows have")} a date, type or amount I could not read, so ${state.ledgerUnreadable === 1 ? "it" : "they"} may be listed here as missing.`
+    );
+  }
+  if (state.currency.toUpperCase() !== "SGD") {
+    lines.push(
+      `ℹ️ This statement is in ${state.currency}. Ledger rows kept in another currency cannot be matched to it.`
+    );
+  }
 
   if (state.missingTotal === 0 && state.mismatchTotal === 0) {
-    lines.push("✅ Every row on this statement is in your ledger.");
+    const nothingUnconfirmed =
+      state.totals === "ok" &&
+      state.amountOnly === 0 &&
+      state.internal === 0 &&
+      state.unreadable === 0 &&
+      state.ledgerUnreadable === 0;
+    lines.push(
+      nothingUnconfirmed
+        ? "✅ Every row on this statement is in your ledger."
+        : "Nothing to add: every row I compared has a ledger row with the same amount and date. The notes in this message say what I skipped or could not confirm."
+    );
   }
 
   if (state.missing.length > 0) {
     lines.push("", "Not in your ledger:");
-    state.missing.forEach((item, index) => {
-      const label = item.done ? "✅" : `${index + 1}.`;
+    const visible = shownMissingIndexes(state);
+    for (const index of visible) {
+      const item = state.missing[index];
       const sign = item.direction === "in" ? "+" : "";
       lines.push(
-        `${label} ${shortDate(item.date)} · ${shown(item.description)} · ${sign}${money(item.amount, state.currency)} · ${item.category}`
+        `${index + 1}. ${shortDate(item.date)} · ${shown(item.description, 28)} · ${sign}${money(item.amount, state.currency)} · ${item.category}`
       );
-    });
-    const hidden = state.missingTotal - state.missing.length;
-    if (hidden > 0) {
-      lines.push(`…and ${hidden} more. Add these, then send the statement again.`);
     }
+    lines.push(...listFooter(state.missingTotal, state.missing, visible.length));
   }
 
   if (state.mismatched.length > 0) {
     lines.push("", "Different amount:");
-    state.mismatched.forEach((item, index) => {
-      const statementAmount = money(item.statementAmount, state.currency);
+    const visible = shownMismatchIndexes(state);
+    for (const index of visible) {
+      const item = state.mismatched[index];
       lines.push(
-        item.done
-          ? `✅ ${shortDate(item.date)} · ${shown(item.description)} · ledger changed to ${statementAmount}`
-          : `${MISMATCH_LABELS[index]}. ${shortDate(item.date)} · ${shown(item.description)} · statement ${statementAmount}, ledger ${money(item.ledgerAmount, item.ledgerCurrency)}`
+        `D${index + 1}. ${shortDate(item.date)} · ${shown(item.description, 24)} · ${money(item.statementAmount, state.currency)} on the statement`,
+        `    ledger has ${shortDate(item.ledgerDate)} · ${shown(item.ledgerDescription, 24)} · ${money(item.ledgerAmount, item.ledgerCurrency)}`
       );
-    });
-    const hidden = state.mismatchTotal - state.mismatched.length;
-    if (hidden > 0) {
-      lines.push(`…and ${hidden} more. Fix these, then send the statement again.`);
     }
+    lines.push(...listFooter(state.mismatchTotal, state.mismatched, visible.length));
+  }
+
+  if (state.amountOnlyRows.length > 0) {
+    lines.push("", "Matched on amount and date only, so check the names:");
+    for (const row of state.amountOnlyRows) {
+      lines.push(
+        `• ${shortDate(row.date)} · ${shown(row.description, 20)} ${money(row.amount, state.currency)} = ${shown(row.other ?? "", 20)}`
+      );
+    }
+    const more = state.amountOnly - state.amountOnlyRows.length;
+    if (more > 0) lines.push(`…and ${more} more.`);
+  }
+
+  if (state.skippedRows.length > 0) {
+    lines.push("", "Skipped as transfers, card payments or top-ups:");
+    for (const row of state.skippedRows) {
+      lines.push(
+        `• ${shortDate(row.date)} · ${shown(row.description, 28)} · ${money(row.amount, state.currency)}`
+      );
+    }
+    const more = state.internal - state.skippedRows.length;
+    if (more > 0) lines.push(`…and ${more} more.`);
+    lines.push("If one of these was a real purchase, log it yourself.");
   }
 
   if (!state.closed) {
-    const canAdd = state.missing.some((item) => !item.done);
-    const canFix = state.mismatched.some((item) => !item.done);
+    const canAdd = shownMissingIndexes(state).length > 0;
+    const canFix = shownMismatchIndexes(state).length > 0;
     if (canAdd || canFix) lines.push("");
-    if (canAdd) lines.push("Tap ➕ to add a row as the statement shows it.");
-    if (canFix) lines.push("Tap ✏️ to change the ledger row to the statement's amount.");
+    if (canAdd) lines.push("➕ adds a row as the statement shows it.");
+    if (canFix) {
+      lines.push(
+        "Different amount: ✏️ sets the ledger row to the statement's amount, ➕ adds the statement row as a separate purchase."
+      );
+    }
   }
 
   if (state.ledgerOnly > 0) {
@@ -323,58 +486,49 @@ function chunk<T>(items: T[], size: number): T[][] {
   return rows;
 }
 
-/** One button per open row, or no keyboard once nothing is left to do. */
+/** Buttons for the rows on screen, or no keyboard once nothing is left to do. */
 export function buildReconcileKeyboard(
   token: string,
   state: ReconcileState
 ): InlineKeyboardMarkup | undefined {
   if (state.closed) return undefined;
 
-  const addButtons: InlineKeyboardButton[] = [];
-  state.missing.forEach((item, index) => {
-    if (!item.done) {
-      addButtons.push({
-        text: `➕ ${index + 1}`,
-        callback_data: `${RECONCILE_ACTION}:${token}:a:${index}`,
-      });
-    }
-  });
+  const missing = shownMissingIndexes(state);
+  const mismatched = shownMismatchIndexes(state);
+  if (missing.length === 0 && mismatched.length === 0) return undefined;
 
-  const fixButtons: InlineKeyboardButton[] = [];
-  state.mismatched.forEach((item, index) => {
-    if (!item.done) {
-      fixButtons.push({
-        text: `✏️ ${MISMATCH_LABELS[index]}`,
-        callback_data: `${RECONCILE_ACTION}:${token}:f:${index}`,
-      });
-    }
-  });
+  const addButtons: InlineKeyboardButton[] = missing.map((index) => ({
+    text: `➕ ${index + 1}`,
+    callback_data: `${RECONCILE_ACTION}:${token}:a:${index}`,
+  }));
 
-  if (addButtons.length === 0 && fixButtons.length === 0) return undefined;
+  const fixRows: InlineKeyboardButton[][] = mismatched.map((index) => [
+    { text: `✏️ D${index + 1} fix`, callback_data: `${RECONCILE_ACTION}:${token}:f:${index}` },
+    { text: `➕ D${index + 1} add`, callback_data: `${RECONCILE_ACTION}:${token}:n:${index}` },
+  ]);
 
   const lastRow: InlineKeyboardButton[] = [];
   if (addButtons.length > 1) {
     lastRow.push({
-      text: `➕ Add all ${addButtons.length}`,
+      text: `➕ Add these ${addButtons.length}`,
       callback_data: `${RECONCILE_ACTION}:${token}:all`,
     });
   }
   lastRow.push({ text: "Done", callback_data: `${RECONCILE_ACTION}:${token}:x` });
 
   return {
-    inline_keyboard: [
-      ...chunk(addButtons, BUTTONS_PER_ROW),
-      ...chunk(fixButtons, BUTTONS_PER_ROW),
-      lastRow,
-    ],
+    inline_keyboard: [...chunk(addButtons, BUTTONS_PER_ROW), ...fixRows, lastRow],
   };
 }
 
 export type ReconcileOp =
   | { token: string; op: "add"; index: number }
   | { token: string; op: "fix"; index: number }
+  | { token: string; op: "addnew"; index: number }
   | { token: string; op: "all" }
   | { token: string; op: "close" };
+
+const INDEXED_OPS: Record<string, "add" | "fix" | "addnew"> = { a: "add", f: "fix", n: "addnew" };
 
 export function parseReconcileCallback(data: string): ReconcileOp | null {
   const parts = data.split(":");
@@ -385,30 +539,42 @@ export function parseReconcileCallback(data: string): ReconcileOp | null {
 
   if (parts.length === 3 && parts[2] === "all") return { token, op: "all" };
   if (parts.length === 3 && parts[2] === "x") return { token, op: "close" };
-  if (
-    parts.length === 4 &&
-    (parts[2] === "a" || parts[2] === "f") &&
-    /^\d{1,2}$/.test(parts[3])
-  ) {
-    return { token, op: parts[2] === "a" ? "add" : "fix", index: Number(parts[3]) };
+  if (parts.length === 4 && Object.hasOwn(INDEXED_OPS, parts[2]) && /^\d{1,2}$/.test(parts[3])) {
+    return { token, op: INDEXED_OPS[parts[2]], index: Number(parts[3]) };
   }
 
   return null;
 }
 
-/** Ledger rows in the shape the matcher wants. Rows with no readable date or amount are left out. */
-export function toLedgerRows(transactions: FinanceTransaction[]): LedgerRow[] {
+function parseLedgerAmount(amount: string): number {
+  return parseFloat(amount.replace(/[^0-9.\-]/g, ""));
+}
+
+/**
+ * Ledger rows in the shape the matcher wants. Rows whose date, type or amount cannot be
+ * read are counted, not silently dropped, because the statement would show them as missing.
+ */
+export function toLedgerRows(transactions: FinanceTransaction[]): {
+  rows: LedgerRow[];
+  unreadable: number;
+} {
   const rows: LedgerRow[] = [];
+  let unreadable = 0;
 
   for (const txn of transactions) {
-    const type = txn.type.trim().toLowerCase();
-    if (type !== "income" && type !== "expense") continue;
-
-    const amount = parseFloat(txn.amount.replace(/,/g, ""));
-    if (!Number.isFinite(amount) || amount <= 0) continue;
-
+    const rawType = txn.type.trim().toLowerCase();
+    const type = rawType.startsWith("expense")
+      ? "expense"
+      : rawType.startsWith("income")
+        ? "income"
+        : null;
+    const amount = parseLedgerAmount(txn.amount);
     const date = parseSingaporeTimestamp(txn.timestamp);
-    if (!date) continue;
+
+    if (!type || !Number.isFinite(amount) || amount <= 0 || !date) {
+      unreadable++;
+      continue;
+    }
 
     rows.push({
       transactionId: txn.transactionId,
@@ -420,7 +586,7 @@ export function toLedgerRows(transactions: FinanceTransaction[]): LedgerRow[] {
     });
   }
 
-  return rows;
+  return { rows, unreadable };
 }
 
 async function withConvertedAmounts(
@@ -466,6 +632,10 @@ export async function handleStatementPdf(
     await deps.send(chatId, text);
     await deps.markCompleted(updateId, status);
   };
+
+  // The read can outlast Telegram's patience. Recording the update first means a resend
+  // of the same file is recognised and dropped instead of being read and listed twice.
+  await deps.markStarted(updateId);
 
   if (input.fileSize !== undefined && input.fileSize > MAX_DOCUMENT_BYTES) {
     return stop(new DocumentTooLargeError().message, "statement_too_large");
@@ -527,12 +697,17 @@ export async function handleStatementPdf(
 
   const statement = read.statement;
   if (statement.rows.length === 0) {
-    return stop("I found no transactions on that statement.", "statement_empty");
+    return stop(
+      statement.unreadableRows > 0
+        ? "I couldn't read any of the rows on that statement. Nothing was changed in your ledger."
+        : "I found no transactions on that statement.",
+      "statement_empty"
+    );
   }
 
   const window = ledgerWindow(statement.periodStart, statement.periodEnd);
 
-  let ledger: LedgerRow[];
+  let ledger: { rows: LedgerRow[]; unreadable: number };
   try {
     ledger = await deps.loadLedger(window.from, window.to);
   } catch (error) {
@@ -546,13 +721,13 @@ export async function handleStatementPdf(
 
   const result = reconcileStatement({
     rows: statement.rows,
-    ledger: await withConvertedAmounts(ledger, statement.currency, deps),
+    ledger: await withConvertedAmounts(ledger.rows, statement.currency, deps),
     currency: statement.currency,
     periodStart: statement.periodStart,
     periodEnd: statement.periodEnd,
   });
 
-  const state = buildReconcileState(statement, result);
+  const state = buildReconcileState(statement, result, ledger.unreadable);
   const text = formatReconcileMessage(state);
 
   if (state.missing.length === 0 && state.mismatched.length === 0) {
@@ -566,56 +741,155 @@ export async function handleStatementPdf(
   await deps.markCompleted(updateId, "statement_reconciled");
 }
 
+/** One statement row the owner asked to add, and how to tick it off in the saved list. */
+interface AddTarget {
+  key: string;
+  row: StatementRow;
+  markDone(): void;
+}
+
+function missingTarget(state: ReconcileState, index: number): AddTarget {
+  const item = state.missing[index];
+  return {
+    key: String(index),
+    row: {
+      date: item.date,
+      description: item.description,
+      amount: item.amount,
+      direction: item.direction,
+      internal: false,
+      category: item.category,
+    },
+    markDone: () => {
+      item.done = true;
+    },
+  };
+}
+
+function mismatchTarget(state: ReconcileState, index: number): AddTarget {
+  const item = state.mismatched[index];
+  return {
+    key: `m${index}`,
+    row: {
+      date: item.date,
+      description: item.description,
+      amount: item.statementAmount,
+      direction: item.direction,
+      internal: false,
+      category: item.category,
+    },
+    markDone: () => {
+      item.done = true;
+    },
+  };
+}
+
+interface AddOutcome {
+  added: number;
+  /** Rows this list had already written (a repeated tap or a lost tick). */
+  repeated: number;
+  /** Rows that reached the ledger some other way since the list was made. */
+  elsewhere: LedgerRow[];
+}
+
 /**
- * Adds the listed rows that are not in the ledger yet, and returns how many were added.
- * The ledger is checked first, so a repeated tap or a lost "done" mark cannot add a row twice.
+ * Adds the rows that are not in the ledger yet. Two checks run first, so nothing is added
+ * twice: the row's own fixed id (a repeated tap on this list), and a fresh look at the
+ * ledger for the same merchant, amount and date (another list, the email sweep, or the
+ * owner logged it in the meantime).
  */
-async function addMissingRows(
+async function addStatementRows(
   token: string,
-  indexes: number[],
+  targets: AddTarget[],
   state: ReconcileState,
   userId: number,
   deps: ReconcileDeps
-): Promise<number> {
-  const existing = await deps.existingIds(indexes.map((index) => statementRowId(token, index)));
-  const fresh = indexes.filter((index) => !existing.has(statementRowId(token, index)));
+): Promise<AddOutcome> {
+  const idOf = (target: AddTarget) => statementRowId(token, target.key);
+
+  const existing = await deps.existingIds(targets.map(idOf));
+  const candidates = targets.filter((target) => !existing.has(idOf(target)));
+
+  const elsewhere = new Map<AddTarget, LedgerRow>();
+  if (candidates.length > 0) {
+    const window = ledgerWindow(state.periodStart, state.periodEnd);
+    const loaded = await deps.loadLedger(window.from, window.to);
+    const used = new Set(state.usedLedgerIds);
+    const usable = (await withConvertedAmounts(loaded.rows, state.currency, deps)).filter(
+      (row) => !used.has(row.transactionId) && !row.transactionId.startsWith(ownIdPrefix(token))
+    );
+
+    const byRow = new Map(candidates.map((target) => [target.row, target]));
+    const recheck = reconcileStatement({
+      rows: candidates.map((target) => target.row),
+      ledger: usable,
+      currency: state.currency,
+      periodStart: state.periodStart,
+      periodEnd: state.periodEnd,
+    });
+
+    for (const pair of recheck.matched) {
+      const target = byRow.get(pair.statement);
+      if (!target) continue;
+      // The owner asked for this row by name, so only a ledger row that also names the
+      // same merchant is proof enough to refuse. An equal amount alone is not.
+      if (
+        merchantSimilarity(pair.statement.description, pair.ledger.description) <
+        SAME_MERCHANT_SCORE
+      ) {
+        continue;
+      }
+      elsewhere.set(target, pair.ledger);
+      state.usedLedgerIds.push(pair.ledger.transactionId);
+    }
+  }
+
+  const fresh = candidates.filter((target) => !elsewhere.has(target));
+  const freshIds = fresh.map(idOf);
 
   if (fresh.length > 0) {
     await deps.addRows(
-      fresh.map((index) => {
-        const item = state.missing[index];
-        return {
-          type: item.direction === "out" ? "expense" : "income",
-          amount: item.amount,
-          currency: state.currency,
-          category: item.category,
-          description: item.description,
-          transactionDate: item.date,
-          transactionId: statementRowId(token, index),
-        };
-      })
+      fresh.map((target) => ({
+        type: target.row.direction === "out" ? "expense" : "income",
+        amount: target.row.amount,
+        currency: state.currency,
+        category: target.row.category,
+        description: target.row.description,
+        transactionDate: target.row.date,
+        transactionId: idOf(target),
+      }))
     );
+
+    // Another server instance may have handled the same tap at the same moment.
+    try {
+      const removed = await deps.removeDuplicates(freshIds);
+      if (removed > 0) {
+        await deps.report(
+          "statement.duplicate_rows_removed",
+          new Error(`${removed} duplicate statement rows were removed after a double tap.`)
+        );
+      }
+    } catch (error) {
+      await deps.report("statement.duplicate_check_failed", error);
+    }
   }
 
-  for (const index of indexes) {
-    state.missing[index].done = true;
-  }
+  for (const target of targets) target.markDone();
   await deps.updateState(token, userId, state);
 
   if (fresh.length > 0) {
-    const ids = fresh.map((index) => statementRowId(token, index));
-    const first = state.missing[fresh[0]];
+    const first = fresh[0].row;
     const action: UndoPayload =
       fresh.length === 1
         ? {
             type: "finance_transaction_created",
             description: `${first.description} (${money(first.amount, state.currency)})`,
-            data: { transactionId: ids[0] },
+            data: { transactionId: freshIds[0] },
           }
         : {
             type: "finance_batch_created",
             description: `${fresh.length} rows from a statement`,
-            data: { transactionIds: JSON.stringify(ids) },
+            data: { transactionIds: JSON.stringify(freshIds) },
           };
     try {
       await deps.registerUndo(userId, action);
@@ -625,7 +899,22 @@ async function addMissingRows(
     }
   }
 
-  return fresh.length;
+  return {
+    added: fresh.length,
+    repeated: targets.length - candidates.length,
+    elsewhere: [...elsewhere.values()],
+  };
+}
+
+function singleAddToast(row: StatementRow, outcome: AddOutcome, currency: string): string {
+  if (outcome.added > 0) {
+    return `Added ${shown(row.description, 40)} ${money(row.amount, currency)}.`;
+  }
+  const found = outcome.elsewhere[0];
+  if (found) {
+    return `Not added: your ledger already has "${shown(found.description, 40)}" on ${shortDate(found.date)} for this amount.`;
+  }
+  return "Already in your ledger.";
 }
 
 async function applyReconcileOp(
@@ -641,38 +930,65 @@ async function applyReconcileOp(
   }
 
   if (parsed.op === "all") {
-    const open = state.missing.flatMap((item, index) => (item.done ? [] : [index]));
-    if (open.length === 0) return { toast: "Nothing left to add.", changed: false };
+    const visible = shownMissingIndexes(state);
+    if (visible.length === 0) return { toast: "Nothing left to add.", changed: false };
 
-    const added = await addMissingRows(parsed.token, open, state, userId, deps);
-    return {
-      toast: `Added ${count(added, "row", "rows")}. /undo within 10 minutes removes them.`,
-      changed: true,
-    };
+    const outcome = await addStatementRows(
+      parsed.token,
+      visible.map((index) => missingTarget(state, index)),
+      state,
+      userId,
+      deps
+    );
+    const already = outcome.repeated + outcome.elsewhere.length;
+    const parts = [
+      outcome.added > 0
+        ? `Added ${count(outcome.added, "row", "rows")}.`
+        : "Nothing added: these were already in your ledger.",
+    ];
+    if (outcome.added > 0 && already > 0) {
+      parts.push(`${already} already in your ledger.`);
+    }
+    if (outcome.added > 0) parts.push("/undo within 10 minutes removes them.");
+    return { toast: parts.join(" "), changed: true };
   }
 
   if (parsed.op === "add") {
     const item = state.missing[parsed.index];
     if (!item) return { toast: "That row is no longer on the list.", changed: false };
-    if (item.done) return { toast: "Already added.", changed: false };
+    if (item.done) return { toast: "Already handled.", changed: false };
 
-    const added = await addMissingRows(parsed.token, [parsed.index], state, userId, deps);
-    return {
-      toast:
-        added === 0
-          ? "Already in your ledger."
-          : `Added ${shown(item.description)} ${money(item.amount, state.currency)}.`,
-      changed: true,
-    };
+    const target = missingTarget(state, parsed.index);
+    const outcome = await addStatementRows(parsed.token, [target], state, userId, deps);
+    return { toast: singleAddToast(target.row, outcome, state.currency), changed: true };
   }
 
   const item = state.mismatched[parsed.index];
   if (!item) return { toast: "That row is no longer on the list.", changed: false };
-  if (item.done) return { toast: "Already changed.", changed: false };
+  if (item.done) return { toast: "Already handled.", changed: false };
 
-  const updated = await deps.setAmount(item.transactionId, item.statementAmount, state.currency);
-  if (!updated) {
-    return { toast: "I couldn't find that ledger row. It may have been deleted.", changed: false };
+  if (parsed.op === "addnew") {
+    const target = mismatchTarget(state, parsed.index);
+    const outcome = await addStatementRows(parsed.token, [target], state, userId, deps);
+    return { toast: singleAddToast(target.row, outcome, state.currency), changed: true };
+  }
+
+  const outcome = await deps.fixAmount(
+    item.transactionId,
+    { amount: item.ledgerAmount, currency: item.ledgerCurrency },
+    { amount: item.statementAmount, currency: state.currency }
+  );
+  if (outcome === "gone") {
+    return {
+      toast: "I couldn't find that ledger row: it was deleted, or the sheet could not be read. Nothing was changed.",
+      changed: false,
+    };
+  }
+  if (outcome === "changed") {
+    return {
+      toast: "That ledger row has changed since this list was made, so I left it alone. Send the statement again.",
+      changed: false,
+    };
   }
 
   item.done = true;
@@ -715,7 +1031,7 @@ export async function handleReconcileCallback(
   // Telegram drops a callback answer that arrives late; that must not fail the tap itself.
   const answer = async (text: string): Promise<void> => {
     try {
-      await deps.answer(input.callbackId, text);
+      await deps.answer(input.callbackId, text.slice(0, 190));
     } catch {}
   };
 
@@ -763,7 +1079,8 @@ export async function handleReconcileCallback(
 
     await deps.markCompleted(input.updateId, `statement_recon_${parsed.op}`);
   } catch (error) {
-    // Rows carry fixed ids, so a second tap after a failure cannot add anything twice.
+    // Every row is checked against the ledger before it is written, so a second tap after
+    // a failure cannot add anything twice.
     await answer("Something went wrong. It is safe to tap again.");
     throw error;
   } finally {
@@ -780,7 +1097,11 @@ export function createDefaultReconcileDeps(): ReconcileDeps {
     answer: answerTelegramCallback,
     downloadPdf: downloadTelegramDocument,
     readStatement: readStatementPdf,
-    loadLedger: async (from, to) => toLedgerRows(await listTransactionsBetween(from, to)),
+    loadLedger: async (from, to) => {
+      const { transactions, undated } = await listTransactionsBetween(from, to);
+      const mapped = toLedgerRows(transactions);
+      return { rows: mapped.rows, unreadable: mapped.unreadable + undated };
+    },
     convert: async (amount, from, to) => {
       if (to.toUpperCase() !== "SGD") return undefined;
       const result = await convertCurrencyToSgd(amount, from);
@@ -796,11 +1117,21 @@ export function createDefaultReconcileDeps(): ReconcileDeps {
     addRows: async (rows) => {
       await addTransactionsBatch(rows);
     },
-    setAmount: async (transactionId, amount, currency) =>
-      (await updateTransaction(transactionId, { amount, currency })) !== null,
+    removeDuplicates: softDeleteDuplicateTransactions,
+    fixAmount: async (transactionId, expected, next) => {
+      const current = await getTransactionById(transactionId);
+      if (!current) return "gone";
+      const sameAmount =
+        Math.round(parseLedgerAmount(current.amount) * 100) === Math.round(expected.amount * 100);
+      const sameCurrency =
+        (current.currency || "SGD").toUpperCase() === expected.currency.toUpperCase();
+      if (!sameAmount || !sameCurrency) return "changed";
+      return (await updateTransaction(transactionId, next)) ? "updated" : "gone";
+    },
     registerUndo: async (userId, action) => {
       await registerUndoAction(userId, action);
     },
+    markStarted: markUpdateStarted,
     markCompleted: markUpdateCompleted,
     report: (event, error) => reportError(event, error),
   };

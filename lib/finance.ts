@@ -1283,15 +1283,17 @@ function shiftMonthKey(monthKey: string, months: number): string {
 /**
  * Active ledger rows dated from `from` to `to` inclusive (YYYY-MM-DD, Singapore time).
  * Throws if a tab cannot be read, so a failed read is never mistaken for an empty ledger.
+ * `undated` counts rows in those tabs whose date could not be read at all.
  */
 export async function listTransactionsBetween(
   from: string,
   to: string
-): Promise<FinanceTransaction[]> {
+): Promise<{ transactions: FinanceTransaction[]; undated: number }> {
   // A row whose date was edited stays in its original tab, so read one month either side.
   const firstMonth = shiftMonthKey(from.slice(0, 7), -1);
   const lastMonth = shiftMonthKey(to.slice(0, 7), 1);
   const results: FinanceTransaction[] = [];
+  let undated = 0;
 
   for (const sheetName of await getAllTransactionSheetNames()) {
     const monthStart = parseMonthYearFromTitle(sheetName);
@@ -1303,13 +1305,16 @@ export async function listTransactionsBetween(
     const rows = await listTransactionsFromSheet(sheetName, { failOnReadError: true });
     for (const row of rows) {
       const date = parseSingaporeTimestamp(row.timestamp);
-      if (!date) continue;
+      if (!date) {
+        undated++;
+        continue;
+      }
       const day = getSingaporeDateString(date);
       if (day >= from && day <= to) results.push(row);
     }
   }
 
-  return results;
+  return { transactions: results, undated };
 }
 
 export async function getLatestTransaction(): Promise<FinanceTransaction | null> {
