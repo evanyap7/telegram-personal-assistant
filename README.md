@@ -22,7 +22,7 @@ flowchart LR
 
 | | |
 | --- | --- |
-| 💸 **Finance** | Apple Pay taps and DBS PayLah!/Grab emails log and categorise themselves (Haiku reads the emails). Receipt and statement photos log one or many transactions. 15+ currencies, budgets with category caps and pacing alerts, CSV export. A nightly sweep retries any payment email that failed to log and tells me about the ones it still can't read. |
+| 💸 **Finance** | Apple Pay taps and DBS PayLah!/Grab emails log and categorise themselves (Haiku reads the emails). Receipt and statement photos log one or many transactions. 15+ currencies, budgets with category caps and pacing alerts, CSV export. A nightly sweep retries any payment email that failed to log and tells me about the ones it still can't read. A bank or card statement sent as a PDF is checked against the ledger: rows that are missing or have a different amount come back with one-tap Add and Fix buttons, and nothing is written until I tap. |
 | 🤝 **Splits & subscriptions** | Bill splitting with tip and GST, and an IOU ledger. Subscriptions (typed, or read off an iOS Subscriptions screenshot) log themselves as expenses on each renewal date. |
 | 🏋️ **Workout coach** | Reads today's session from a 90-day powerlifting programme, walks me through it set by set, and starts a rest timer after every set. Log with `100 x 5`, or swap, add and drop exercises in plain language, for today or for good. |
 | ☀️ **Briefs** | Morning: today's session and budget pacing. Evening: today's spend and budget left. Sunday: weekly spending report, with a count of payment emails seen and logged. |
@@ -103,7 +103,7 @@ Setup guides: [Apple Wallet](APPLE_WALLET_SETUP.md), [Gmail push](GMAIL_PUSH_SET
 `/menu` `/gym` `/workoutday` `/rest` `/finance` `/budget` `/split` `/owed` `/recurring` `/sync` `/export` `/undo` `/credits`. Everything also works as plain language.
 
 ```bash
-npm run check           # tsc, eslint and the 12 offline test suites (the pre-commit hook runs this)
+npm run check           # tsc, eslint and the 14 offline test suites (the pre-commit hook runs this)
 npm run test:ego        # orchestrator
 npm run eval:ego        # routing accuracy vs live model (-- --dry-run for offline)
 npm run bench:parallel  # parallel receipt sync; results in docs/benchmarks.md
