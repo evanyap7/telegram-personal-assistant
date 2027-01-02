@@ -17,6 +17,11 @@ import {
   recentlyCompletedMediaGroups,
 } from "@/lib/handlers/media-handler";
 import { dispatchCallback } from "@/lib/telegram/callback-router";
+import {
+  createDefaultReconcileDeps,
+  handleStatementPdf,
+  isPdfDocument,
+} from "@/lib/statement-reconcile";
 import { logChatMessage } from "@/lib/chat-history";
 import { handleVoiceNoteAction } from "@/lib/voice-transcribe";
 import type { InputMode } from "@/lib/agent/input-mode";
@@ -142,6 +147,21 @@ export async function POST(request: Request) {
     currentChatId = chatId;
 
     sendTelegramChatAction(chatId, "typing").catch(() => {});
+
+    // A PDF sent as a file is a bank statement to check against the ledger.
+    if (message.document && isPdfDocument(message.document)) {
+      await handleStatementPdf(
+        {
+          chatId,
+          userId: message.from.id,
+          fileId: message.document.file_id,
+          fileSize: message.document.file_size,
+          updateId,
+        },
+        createDefaultReconcileDeps()
+      );
+      return Response.json({ ok: true });
+    }
 
     if (message.photo?.length) {
       const largestPhoto = message.photo[message.photo.length - 1];

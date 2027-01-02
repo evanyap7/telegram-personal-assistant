@@ -68,6 +68,15 @@ export const telegramUpdateSchema = z.object({
           file_size: z.number().optional(),
         })
         .optional(),
+      document: z
+        .object({
+          file_id: z.string(),
+          file_unique_id: z.string(),
+          file_name: z.string().optional(),
+          mime_type: z.string().optional(),
+          file_size: z.number().optional(),
+        })
+        .optional(),
     })
     .optional(),
   callback_query: z

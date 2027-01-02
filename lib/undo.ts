@@ -1,5 +1,6 @@
 import {
   softDeleteTransaction,
+  softDeleteTransactions,
   restoreTransaction,
   updateTransaction,
 } from "./finance";
@@ -34,7 +35,13 @@ async function executeUndoPayload(
         if (!transactionId) {
           return { success: false, message: "Missing transaction ID for finance undo." };
         }
-        await softDeleteTransaction(transactionId);
+        const removed = await softDeleteTransaction(transactionId);
+        if (!removed) {
+          return {
+            success: false,
+            message: `I could not find that transaction (${action.description}), so nothing was removed.`,
+          };
+        }
         return {
           success: true,
           message: `↩️ Undone: Removed transaction (${action.description}).`,
@@ -43,10 +50,14 @@ async function executeUndoPayload(
 
       case "finance_batch_created": {
         const transactionIds: string[] = JSON.parse(action.data.transactionIds || "[]");
-        await Promise.all(transactionIds.map((id) => softDeleteTransaction(id)));
+        // One read and one write for the whole batch, and the count is what was really removed.
+        const removed = await softDeleteTransactions(transactionIds);
         return {
-          success: true,
-          message: `↩️ Undone: Removed ${transactionIds.length} logged transactions.`,
+          success: removed > 0,
+          message:
+            removed === transactionIds.length
+              ? `↩️ Undone: Removed ${removed} logged transactions.`
+              : `↩️ Removed ${removed} of ${transactionIds.length} logged transactions. I could not find the rest.`,
         };
       }
 

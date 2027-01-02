@@ -156,6 +156,70 @@ export async function downloadTelegramPhoto(fileId: string): Promise<{
   };
 }
 
+/** Telegram serves bots files up to 20 MB; a statement PDF is far smaller than this cap. */
+export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+
+export class DocumentTooLargeError extends Error {
+  constructor() {
+    super("This file is too large. Please send a PDF smaller than 10 MB.");
+    this.name = "DocumentTooLargeError";
+  }
+}
+
+/** Downloads a file the owner sent as a document. The error text never carries the bot token. */
+export async function downloadTelegramDocument(fileId: string): Promise<Uint8Array> {
+  const botToken = getTelegramBotToken();
+
+  const fileResponse = await fetch(
+    `https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(
+      fileId
+    )}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
+
+  if (!fileResponse.ok) {
+    throw new Error(`Telegram getFile request failed: ${fileResponse.status}`);
+  }
+
+  const filePayload = (await fileResponse.json()) as TelegramFileResponse;
+
+  if (!filePayload.ok || !filePayload.result?.file_path) {
+    throw new Error(
+      `Telegram could not resolve this file: ${filePayload.description ?? "Unknown error"}`
+    );
+  }
+
+  if (
+    filePayload.result.file_size &&
+    filePayload.result.file_size > MAX_DOCUMENT_BYTES
+  ) {
+    throw new DocumentTooLargeError();
+  }
+
+  const downloadResponse = await fetch(
+    `https://api.telegram.org/file/bot${botToken}/${filePayload.result.file_path}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    }
+  );
+
+  if (!downloadResponse.ok) {
+    throw new Error(`Telegram file download failed: ${downloadResponse.status}`);
+  }
+
+  const buffer = await downloadResponse.arrayBuffer();
+
+  if (buffer.byteLength > MAX_DOCUMENT_BYTES) {
+    throw new DocumentTooLargeError();
+  }
+
+  return new Uint8Array(buffer);
+}
+
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
 
 export async function downloadTelegramAudio(

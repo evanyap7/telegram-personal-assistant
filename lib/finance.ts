@@ -648,7 +648,7 @@ export async function addTransactionsBatch(
   const groups = new Map<string, (string | number)[][]>();
 
   for (const input of items) {
-    const transactionId = createTransactionId();
+    const transactionId = input.transactionId ?? createTransactionId();
     const dateObj = resolveTransactionDateObj(input);
     const timestamp = formatSingaporeTimestamp(dateObj);
     const targetSheet = await resolveMonthSheetName(dateObj);
@@ -1182,6 +1182,167 @@ export async function findTransactionRowById(
   }
 
   return null;
+}
+
+/** Which of these ledger ids already exist, in any status. One read covers every tab; throws if it fails. */
+export async function findExistingTransactionIds(ids: string[]): Promise<Set<string>> {
+  return new Set((await locateTransactionRows(ids)).keys());
+}
+
+export type TransactionRowRef = { sheetName: string; rowNumber: number; status: string };
+
+function quoteSheetName(name: string): string {
+  return `'${name.replace(/'/g, "''")}'`;
+}
+
+/** Every row holding one of these ids, in any status, in tab then row order. Throws if the read fails. */
+async function locateTransactionRows(ids: string[]): Promise<Map<string, TransactionRowRef[]>> {
+  const wanted = new Set(ids);
+  const found = new Map<string, TransactionRowRef[]>();
+  if (wanted.size === 0) return found;
+
+  const sheetNames = await getAllTransactionSheetNames();
+  if (sheetNames.length === 0) return found;
+
+  const response = await withExponentialBackoff(() =>
+    getSheetsClient().spreadsheets.values.batchGet({
+      spreadsheetId: getSpreadsheetId(),
+      ranges: sheetNames.map((name) => `${quoteSheetName(name)}!A2:H`),
+    })
+  );
+
+  // The reply lists the tabs in the order they were asked for.
+  const valueRanges = response.data.valueRanges ?? [];
+  return collectTransactionRowRefs(
+    ids,
+    sheetNames.map((sheetName, index) => ({ sheetName, rows: valueRanges[index]?.values ?? [] }))
+  );
+}
+
+/**
+ * Where each wanted id sits, given every tab's rows from row 2 down (row 1 is the header).
+ * Column A is the id and column H the status; a blank status means active.
+ */
+export function collectTransactionRowRefs(
+  ids: string[],
+  tabs: Array<{ sheetName: string; rows: string[][] }>
+): Map<string, TransactionRowRef[]> {
+  const wanted = new Set(ids);
+  const found = new Map<string, TransactionRowRef[]>();
+  for (const { sheetName, rows } of tabs) {
+    rows.forEach((row, rowIndex) => {
+      const id = normaliseCell(row[0]);
+      if (!id || !wanted.has(id)) return;
+      const refs = found.get(id) ?? [];
+      refs.push({
+        sheetName,
+        rowNumber: rowIndex + 2,
+        status: (normaliseCell(row[7]) || "active").toLowerCase(),
+      });
+      found.set(id, refs);
+    });
+  }
+  return found;
+}
+
+/** Every active copy of each id after the first: the rows a duplicate cleanup removes. */
+export function extraActiveCopies(located: Map<string, TransactionRowRef[]>): TransactionRowRef[] {
+  const extras: TransactionRowRef[] = [];
+  for (const refs of located.values()) {
+    extras.push(...refs.filter((ref) => ref.status === "active").slice(1));
+  }
+  return extras;
+}
+
+async function markRowsDeleted(refs: TransactionRowRef[]): Promise<void> {
+  if (refs.length === 0) return;
+  const deletedAt = new Date().toISOString();
+
+  await withExponentialBackoff(() =>
+    getSheetsClient().spreadsheets.values.batchUpdate({
+      spreadsheetId: getSpreadsheetId(),
+      requestBody: {
+        valueInputOption: "RAW",
+        data: refs.map((ref) => ({
+          range: `${quoteSheetName(ref.sheetName)}!H${ref.rowNumber}:I${ref.rowNumber}`,
+          values: [["deleted", deletedAt]],
+        })),
+      },
+    })
+  );
+}
+
+/**
+ * Soft-deletes every active row holding one of these ids, with one read and one write
+ * however many ids there are. Returns how many rows it deleted. Throws if the read fails.
+ */
+export async function softDeleteTransactions(ids: string[]): Promise<number> {
+  const located = await locateTransactionRows(ids);
+  const active = [...located.values()].flat().filter((ref) => ref.status === "active");
+  await markRowsDeleted(active);
+  return active.length;
+}
+
+/**
+ * Two server instances handling the same tap can each append a row with the same id.
+ * This keeps the first active copy of each id and soft-deletes the rest, and returns how
+ * many it removed. Both instances pick the same copies, so running it twice is harmless.
+ */
+export async function softDeleteDuplicateTransactions(ids: string[]): Promise<number> {
+  const extras = extraActiveCopies(await locateTransactionRows(ids));
+  await markRowsDeleted(extras);
+  return extras.length;
+}
+
+/** True for a sheet row that holds no transaction at all: no id, no time and no amount. */
+export function isBlankLedgerRow(
+  row: Pick<FinanceTransaction, "transactionId" | "timestamp" | "amount">
+): boolean {
+  return !row.transactionId && !row.timestamp && !row.amount;
+}
+
+function shiftMonthKey(monthKey: string, months: number): string {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 + months, 1)).toISOString().slice(0, 7);
+}
+
+/**
+ * Active ledger rows dated from `from` to `to` inclusive (YYYY-MM-DD, Singapore time).
+ * Throws if a tab cannot be read, so a failed read is never mistaken for an empty ledger.
+ * `undated` counts rows in those tabs whose date could not be read at all.
+ */
+export async function listTransactionsBetween(
+  from: string,
+  to: string
+): Promise<{ transactions: FinanceTransaction[]; undated: number }> {
+  // A row whose date was edited stays in its original tab, so read one month either side.
+  const firstMonth = shiftMonthKey(from.slice(0, 7), -1);
+  const lastMonth = shiftMonthKey(to.slice(0, 7), 1);
+  const results: FinanceTransaction[] = [];
+  let undated = 0;
+
+  for (const sheetName of await getAllTransactionSheetNames()) {
+    const monthStart = parseMonthYearFromTitle(sheetName);
+    if (monthStart.getTime() > 0) {
+      const monthKey = monthStart.toISOString().slice(0, 7);
+      if (monthKey < firstMonth || monthKey > lastMonth) continue;
+    }
+
+    const rows = await listTransactionsFromSheet(sheetName, { failOnReadError: true });
+    for (const row of rows) {
+      // A tab can hold a row with nothing but a formula far to the right; it is not a payment.
+      if (isBlankLedgerRow(row)) continue;
+      const date = parseSingaporeTimestamp(row.timestamp);
+      if (!date) {
+        undated++;
+        continue;
+      }
+      const day = getSingaporeDateString(date);
+      if (day >= from && day <= to) results.push(row);
+    }
+  }
+
+  return { transactions: results, undated };
 }
 
 export async function getLatestTransaction(): Promise<FinanceTransaction | null> {

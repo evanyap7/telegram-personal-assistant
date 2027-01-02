@@ -25,6 +25,11 @@ import {
   updateTransaction,
 } from "../finance";
 import { SWEEP_DISMISS_ACTION, parseSweepDismissId } from "../receipt-sweep";
+import {
+  RECONCILE_ACTION,
+  createDefaultReconcileDeps,
+  handleReconcileCallback,
+} from "../statement-reconcile";
 import { formatFinanceTransaction } from "../handlers/finance-handler";
 import {
   handleWorkoutViewAction,
@@ -231,6 +236,21 @@ export async function dispatchCallback(input: CallbackDispatchInput): Promise<vo
         );
       }
     }
+    return;
+  }
+
+  if (action === RECONCILE_ACTION) {
+    await handleReconcileCallback(
+      {
+        callbackId: input.callbackId,
+        callbackData: input.callbackData,
+        userId: input.userId,
+        chatId: input.chatId,
+        messageId: input.messageId,
+        updateId: input.updateId,
+      },
+      createDefaultReconcileDeps()
+    );
     return;
   }
 
