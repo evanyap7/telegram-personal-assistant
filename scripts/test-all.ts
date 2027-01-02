@@ -24,6 +24,8 @@ const SUITES = [
   { name: "Reliability (stale updates, error reports, Telegram limits)", command: "npm run test:reliability" },
   { name: "Payment Email Claims & Weekly Sync Line", command: "npm run test:email-claims" },
   { name: "Nightly Payment Email Sweep", command: "npm run test:receipt-sweep" },
+  { name: "Statement Matching Engine", command: "npm run test:statement-match" },
+  { name: "Statement Reconcile Flow", command: "npm run test:statement-reconcile" },
   { name: "Workout Progressive Overload Engine", command: "npm run test:workout" },
   { name: "Guided PH3 Workout Session", command: "npm run test:workout-session" },
   { name: "EGO Orchestrator (tools, replies, voice)", command: "npm run test:ego" },
