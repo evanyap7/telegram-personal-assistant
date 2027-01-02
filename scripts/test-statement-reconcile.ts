@@ -8,7 +8,13 @@
  */
 
 import assert from "node:assert/strict";
-import type { FinanceTransaction, TransactionInput } from "../lib/finance";
+import {
+  collectTransactionRowRefs,
+  extraActiveCopies,
+  isBlankLedgerRow,
+  type FinanceTransaction,
+  type TransactionInput,
+} from "../lib/finance";
 import type { UndoPayload } from "../lib/pending-actions";
 import type { InlineKeyboardMarkup } from "../lib/telegram";
 import { DocumentTooLargeError, MAX_DOCUMENT_BYTES } from "../lib/telegram-files";
@@ -34,6 +40,7 @@ import {
   MAX_STATE_LENGTH,
   buildReconcileKeyboard,
   buildReconcileState,
+  decideFix,
   formatReconcileMessage,
   handleReconcileCallback,
   handleStatementPdf,
@@ -152,7 +159,9 @@ function createFake(options: FakeOptions = {}) {
     undoError: false,
     duplicateCheckError: false,
     duplicatesRemoved: 0,
-    fixOutcome: "updated" as FixOutcome,
+    /** Forces what Fix reports; when null the fake ledger decides, as the real one would. */
+    fixOutcome: null as FixOutcome | null,
+    failStateUpdates: false,
     holdExistingIds: null as Promise<void> | null,
   };
 
@@ -199,6 +208,7 @@ function createFake(options: FakeOptions = {}) {
       return saved && saved.userId === userId ? structuredClone(saved.state) : null;
     },
     updateState: async (token, userId, state) => {
+      if (switches.failStateUpdates) throw new Error("Sheets is down");
       if (switches.dropStateUpdates) return;
       states.set(token, { userId, state: structuredClone(state) });
     },
@@ -227,8 +237,18 @@ function createFake(options: FakeOptions = {}) {
       return switches.duplicatesRemoved;
     },
     fixAmount: async (transactionId, expected, next) => {
-      if (switches.fixOutcome === "updated") fixes.push({ transactionId, expected, next });
-      return switches.fixOutcome;
+      if (switches.fixOutcome) return switches.fixOutcome;
+      const held = ledger.find((item) => item.transactionId === transactionId);
+      const decision = decideFix(
+        held ? { amount: String(held.amount), currency: held.currency, status: "active" } : null,
+        expected,
+        next
+      );
+      if (decision !== "write" || !held) return decision === "write" ? "gone" : decision;
+      held.amount = next.amount;
+      held.currency = next.currency;
+      fixes.push({ transactionId, expected, next });
+      return "updated";
     },
     registerUndo: async (_userId, action) => {
       if (switches.undoError) throw new Error("undo store is down");
@@ -1192,6 +1212,149 @@ async function main() {
 
     await tap(fake, `recon:${token}:a:0`);
     assert.equal(fake.added.length, 1);
+  });
+
+  await test("a description with no name words is still not added from two lists", async () => {
+    const statement = statementOf([
+      row("2026-12-03", "PAYNOW TRANSFER", 50),
+      row("2026-12-04", "NETS", 12),
+      row("2026-12-05", "H&M", 39.9),
+      row("2026-12-06", "7-11", 3.2),
+    ]);
+    const fake = createFake({ read: { kind: "statement", statement }, ledger: [] });
+    const first = await openList(fake);
+    const second = await openList(fake);
+
+    await tap(fake, `recon:${first}:all`);
+    assert.equal(fake.added[0].length, 4);
+
+    await tap(fake, `recon:${second}:a:1`);
+    assert.match(lastOf(fake.answers), /Not added: your ledger already has "NETS" on 04 Dec/);
+    await tap(fake, `recon:${second}:all`);
+    assert.equal(lastOf(fake.answers), "Nothing added: these were already in your ledger.");
+    assert.equal(fake.added.length, 1, "nothing from the second list reaches the ledger");
+    assert.equal(fake.ledger.length, 4);
+  });
+
+  await test("after a fix whose list save failed, the purchase cannot be added again", async () => {
+    const fake = createFake();
+    const token = await openList(fake);
+
+    fake.switches.failStateUpdates = true;
+    await assert.rejects(() => tap(fake, `recon:${token}:f:0`), /Sheets is down/);
+    fake.switches.failStateUpdates = false;
+    assert.equal(fake.fixes.length, 1, "the ledger row was changed before the save failed");
+    assert.equal(fake.undos.length, 1, "the undo was saved before the list");
+    assert.equal(fake.states.get(token)?.state.mismatched[0].done, undefined);
+
+    await tap(fake, `recon:${token}:n:0`);
+    assert.equal(fake.added.length, 0);
+    assert.match(lastOf(fake.answers), /Not added: your ledger already has "Grab ride" on 05 Dec/);
+    assert.equal(fake.states.get(token)?.state.mismatched[0].done, true);
+  });
+
+  await test("tapping fix again after a failed list save finishes the job without a second write", async () => {
+    const fake = createFake();
+    const token = await openList(fake);
+
+    fake.switches.failStateUpdates = true;
+    await assert.rejects(() => tap(fake, `recon:${token}:f:0`), /Sheets is down/);
+    fake.switches.failStateUpdates = false;
+
+    await tap(fake, `recon:${token}:f:0`);
+    assert.equal(fake.fixes.length, 1);
+    assert.match(lastOf(fake.answers), /already shows \$14\.20\. \/undo within 10 minutes puts back \$12\.40/);
+    assert.equal(fake.states.get(token)?.state.mismatched[0].done, true);
+    assert.deepEqual(JSON.parse(lastOf(fake.undos).data.previous), { amount: 12.4, currency: "SGD" });
+  });
+
+  await test("a ledger row corrected some other way is not added again as its own purchase", async () => {
+    const fake = createFake();
+    const token = await openList(fake);
+    const paired = fake.ledger.find((item) => item.transactionId === "txn_b");
+    assert.ok(paired);
+    paired.amount = 14.2;
+
+    await tap(fake, `recon:${token}:n:0`);
+    assert.equal(fake.added.length, 0);
+    assert.match(lastOf(fake.answers), /Not added: your ledger already has "Grab ride"/);
+  });
+
+  await test("a row added as its own purchase is not also fixed when its tick was lost", async () => {
+    const fake = createFake();
+    const token = await openList(fake);
+
+    fake.switches.failStateUpdates = true;
+    await assert.rejects(() => tap(fake, `recon:${token}:n:0`), /Sheets is down/);
+    fake.switches.failStateUpdates = false;
+    assert.equal(fake.added.length, 1);
+    assert.equal(fake.undos.length, 1, "the undo was saved before the list");
+
+    await tap(fake, `recon:${token}:f:0`);
+    assert.equal(fake.fixes.length, 0);
+    assert.match(lastOf(fake.answers), /already added as its own purchase/);
+    assert.equal(fake.ledger.find((item) => item.transactionId === "txn_b")?.amount, 12.4);
+    assert.equal(fake.states.get(token)?.state.mismatched[0].done, true);
+  });
+
+  await test("fix writes only when the ledger row still holds what the list showed", () => {
+    const expected = { amount: 12.4, currency: "SGD" };
+    const next = { amount: 14.2, currency: "SGD" };
+    const held = (amount: string, currency = "SGD", status = "active") => ({ amount, currency, status });
+
+    assert.equal(decideFix(null, expected, next), "gone");
+    assert.equal(decideFix(held("12.40", "SGD", "deleted"), expected, next), "gone");
+    assert.equal(decideFix(held("12.40"), expected, next), "write");
+    assert.equal(decideFix(held("S$12.40", ""), expected, next), "write");
+    assert.equal(decideFix(held("14.2"), expected, next), "already");
+    assert.equal(decideFix(held("13.00"), expected, next), "changed");
+    assert.equal(decideFix(held("12.40", "USD"), expected, next), "changed");
+    assert.equal(decideFix(held("abc"), expected, next), "changed");
+  });
+
+  await test("ledger rows are located by tab and sheet row, whatever their status", () => {
+    const located = collectTransactionRowRefs(
+      ["txn_1", "txn_2", "txn_9"],
+      [
+        {
+          sheetName: "Dec 2026",
+          rows: [
+            ["txn_0", "", "", "", "", "", "", "active"],
+            ["txn_1", "", "", "", "", "", "", ""],
+            [],
+            ["txn_1", "", "", "", "", "", "", "Deleted"],
+          ],
+        },
+        { sheetName: "Jan 2027", rows: [[" txn_2 "], ["txn_1", "", "", "", "", "", "", "active"]] },
+      ]
+    );
+    assert.deepEqual([...located.keys()], ["txn_1", "txn_2"]);
+    assert.deepEqual(located.get("txn_1"), [
+      { sheetName: "Dec 2026", rowNumber: 3, status: "active" },
+      { sheetName: "Dec 2026", rowNumber: 5, status: "deleted" },
+      { sheetName: "Jan 2027", rowNumber: 3, status: "active" },
+    ]);
+    assert.deepEqual(located.get("txn_2"), [{ sheetName: "Jan 2027", rowNumber: 2, status: "active" }]);
+    assert.equal(collectTransactionRowRefs([""], [{ sheetName: "Dec 2026", rows: [[], [""]] }]).size, 0);
+  });
+
+  await test("duplicate cleanup keeps the first active copy and never the only one", () => {
+    const ref = (rowNumber: number, status: string) => ({ sheetName: "Dec 2026", rowNumber, status });
+    const extras = extraActiveCopies(
+      new Map([
+        ["txn_once", [ref(2, "active")]],
+        ["txn_twice", [ref(3, "active"), ref(4, "active")]],
+        ["txn_undone", [ref(5, "deleted"), ref(6, "active")]],
+        ["txn_thrice", [ref(7, "deleted"), ref(8, "active"), ref(9, "active"), ref(10, "active")]],
+      ])
+    );
+    assert.deepEqual(extras.map((item) => item.rowNumber), [4, 9, 10]);
+  });
+
+  await test("an empty sheet row is not counted as a ledger row that cannot be read", () => {
+    assert.equal(isBlankLedgerRow({ transactionId: "", timestamp: "", amount: "" }), true);
+    assert.equal(isBlankLedgerRow({ transactionId: "txn_1", timestamp: "", amount: "" }), false);
+    assert.equal(isBlankLedgerRow({ transactionId: "", timestamp: "", amount: "5.50" }), false);
   });
 
   await test("a second tap while the first is still running is turned away", async () => {

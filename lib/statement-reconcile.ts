@@ -134,7 +134,8 @@ export interface ReconcileState {
   closed?: boolean;
 }
 
-export type FixOutcome = "updated" | "gone" | "changed";
+/** "already" means the ledger row holds the statement amount already, so nothing was written. */
+export type FixOutcome = "updated" | "already" | "gone" | "changed";
 
 export interface ReconcileDeps {
   send(chatId: number, text: string, keyboard?: InlineKeyboardMarkup): Promise<void>;
@@ -199,6 +200,17 @@ function maskDigitRuns(text: string): string {
   });
 }
 
+/**
+ * True when two descriptions name the same payee. Descriptions with no name words to compare
+ * ("NETS", "7-11", "PAYNOW TRANSFER") score nothing on similarity, so the same text counts too.
+ */
+function namesSamePayee(a: string, b: string): boolean {
+  if (merchantSimilarity(a, b) >= SAME_MERCHANT_SCORE) return true;
+  const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const first = plain(a);
+  return first.length > 0 && first === plain(b);
+}
+
 function cleanText(text: string): string {
   const cleaned = maskDigitRuns(maskSensitiveFinancialData(text))
     .replace(/\s+/g, " ")
@@ -221,9 +233,7 @@ export function buildReconcileState(
   });
 
   const amountOnlyPairs = result.matched.filter(
-    (pair) =>
-      merchantSimilarity(pair.statement.description, pair.ledger.description) <
-      SAME_MERCHANT_SCORE
+    (pair) => !namesSamePayee(pair.statement.description, pair.ledger.description)
   );
 
   const state: ReconcileState = {
@@ -745,6 +755,8 @@ export async function handleStatementPdf(
 interface AddTarget {
   key: string;
   row: StatementRow;
+  /** For a different-amount row: the ledger row it was paired with when the list was made. */
+  pairedLedgerId?: string;
   markDone(): void;
 }
 
@@ -766,10 +778,23 @@ function missingTarget(state: ReconcileState, index: number): AddTarget {
   };
 }
 
+/** The key of a different-amount row added as its own purchase. */
+function mismatchKey(index: number): string {
+  return `m${index}`;
+}
+
+function sameMoney(amount: number, currency: string, otherAmount: number, otherCurrency: string): boolean {
+  return (
+    currency.toUpperCase() === otherCurrency.toUpperCase() &&
+    Math.round(amount * 100) === Math.round(otherAmount * 100)
+  );
+}
+
 function mismatchTarget(state: ReconcileState, index: number): AddTarget {
   const item = state.mismatched[index];
   return {
-    key: `m${index}`,
+    key: mismatchKey(index),
+    pairedLedgerId: item.transactionId,
     row: {
       date: item.date,
       description: item.description,
@@ -814,14 +839,27 @@ async function addStatementRows(
   if (candidates.length > 0) {
     const window = ledgerWindow(state.periodStart, state.periodEnd);
     const loaded = await deps.loadLedger(window.from, window.to);
+    const current = await withConvertedAmounts(loaded.rows, state.currency, deps);
+
+    // A different-amount row whose paired ledger row has since been corrected to the
+    // statement's amount is in the ledger already, whoever corrected it.
+    for (const target of candidates) {
+      if (!target.pairedLedgerId) continue;
+      const paired = current.find((row) => row.transactionId === target.pairedLedgerId);
+      if (paired && sameMoney(paired.amount, paired.currency, target.row.amount, state.currency)) {
+        elsewhere.set(target, paired);
+      }
+    }
+
     const used = new Set(state.usedLedgerIds);
-    const usable = (await withConvertedAmounts(loaded.rows, state.currency, deps)).filter(
+    const usable = current.filter(
       (row) => !used.has(row.transactionId) && !row.transactionId.startsWith(ownIdPrefix(token))
     );
 
-    const byRow = new Map(candidates.map((target) => [target.row, target]));
+    const open = candidates.filter((target) => !elsewhere.has(target));
+    const byRow = new Map(open.map((target) => [target.row, target]));
     const recheck = reconcileStatement({
-      rows: candidates.map((target) => target.row),
+      rows: open.map((target) => target.row),
       ledger: usable,
       currency: state.currency,
       periodStart: state.periodStart,
@@ -832,13 +870,8 @@ async function addStatementRows(
       const target = byRow.get(pair.statement);
       if (!target) continue;
       // The owner asked for this row by name, so only a ledger row that also names the
-      // same merchant is proof enough to refuse. An equal amount alone is not.
-      if (
-        merchantSimilarity(pair.statement.description, pair.ledger.description) <
-        SAME_MERCHANT_SCORE
-      ) {
-        continue;
-      }
+      // same payee is proof enough to refuse. An equal amount alone is not.
+      if (!namesSamePayee(pair.statement.description, pair.ledger.description)) continue;
       elsewhere.set(target, pair.ledger);
       state.usedLedgerIds.push(pair.ledger.transactionId);
     }
@@ -874,9 +907,7 @@ async function addStatementRows(
     }
   }
 
-  for (const target of targets) target.markDone();
-  await deps.updateState(token, userId, state);
-
+  // The undo is saved before the list, so a failed list save cannot cost the owner the /undo.
   if (fresh.length > 0) {
     const first = fresh[0].row;
     const action: UndoPayload =
@@ -898,6 +929,9 @@ async function addStatementRows(
       await deps.report("statement.undo_register_failed", error);
     }
   }
+
+  for (const target of targets) target.markDone();
+  await deps.updateState(token, userId, state);
 
   return {
     added: fresh.length,
@@ -973,6 +1007,18 @@ async function applyReconcileOp(
     return { toast: singleAddToast(target.row, outcome, state.currency), changed: true };
   }
 
+  // If this row was added as its own purchase and the tick was lost, changing the paired
+  // ledger row as well would count the purchase twice.
+  const ownId = statementRowId(parsed.token, mismatchKey(parsed.index));
+  if ((await deps.existingIds([ownId])).has(ownId)) {
+    item.done = true;
+    await deps.updateState(parsed.token, userId, state);
+    return {
+      toast: "This was already added as its own purchase, so I left the ledger row alone.",
+      changed: true,
+    };
+  }
+
   const outcome = await deps.fixAmount(
     item.transactionId,
     { amount: item.ledgerAmount, currency: item.ledgerCurrency },
@@ -991,9 +1037,9 @@ async function applyReconcileOp(
     };
   }
 
-  item.done = true;
-  await deps.updateState(parsed.token, userId, state);
-
+  // The undo is saved before the list, so a failed list save cannot cost the owner the /undo.
+  // When the row already held the statement amount, an earlier tap on this button may have
+  // written it without saving its undo, so the undo is offered in that case too.
   try {
     await deps.registerUndo(userId, {
       type: "finance_transaction_updated",
@@ -1007,10 +1053,35 @@ async function applyReconcileOp(
     await deps.report("statement.undo_register_failed", error);
   }
 
+  item.done = true;
+  await deps.updateState(parsed.token, userId, state);
+
+  const amount = money(item.statementAmount, state.currency);
   return {
-    toast: `Ledger changed to ${money(item.statementAmount, state.currency)}. /undo within 10 minutes reverts it.`,
+    toast:
+      outcome === "already"
+        ? `Your ledger row already shows ${amount}. /undo within 10 minutes puts back ${money(item.ledgerAmount, item.ledgerCurrency)}.`
+        : `Ledger changed to ${amount}. /undo within 10 minutes reverts it.`,
     changed: true,
   };
+}
+
+/**
+ * What Fix should do with the ledger row as it stands now. It writes only when the row still
+ * holds the amount the list showed; a row that already holds the statement amount needs no
+ * write, and any other amount means someone changed it and it is left alone.
+ */
+export function decideFix(
+  current: Pick<FinanceTransaction, "amount" | "currency" | "status"> | null,
+  expected: { amount: number; currency: string },
+  next: { amount: number; currency: string }
+): "write" | "already" | "gone" | "changed" {
+  if (!current || current.status.toLowerCase() !== "active") return "gone";
+  const amount = parseLedgerAmount(current.amount);
+  const currency = current.currency || "SGD";
+  if (sameMoney(amount, currency, next.amount, next.currency)) return "already";
+  if (sameMoney(amount, currency, expected.amount, expected.currency)) return "write";
+  return "changed";
 }
 
 /** Lists being worked on in this server instance, so two quick taps do not run side by side. */
@@ -1119,13 +1190,8 @@ export function createDefaultReconcileDeps(): ReconcileDeps {
     },
     removeDuplicates: softDeleteDuplicateTransactions,
     fixAmount: async (transactionId, expected, next) => {
-      const current = await getTransactionById(transactionId);
-      if (!current) return "gone";
-      const sameAmount =
-        Math.round(parseLedgerAmount(current.amount) * 100) === Math.round(expected.amount * 100);
-      const sameCurrency =
-        (current.currency || "SGD").toUpperCase() === expected.currency.toUpperCase();
-      if (!sameAmount || !sameCurrency) return "changed";
+      const decision = decideFix(await getTransactionById(transactionId), expected, next);
+      if (decision !== "write") return decision;
       return (await updateTransaction(transactionId, next)) ? "updated" : "gone";
     },
     registerUndo: async (userId, action) => {

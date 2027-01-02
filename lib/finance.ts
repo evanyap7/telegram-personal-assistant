@@ -1189,7 +1189,7 @@ export async function findExistingTransactionIds(ids: string[]): Promise<Set<str
   return new Set((await locateTransactionRows(ids)).keys());
 }
 
-type TransactionRowRef = { sheetName: string; rowNumber: number; status: string };
+export type TransactionRowRef = { sheetName: string; rowNumber: number; status: string };
 
 function quoteSheetName(name: string): string {
   return `'${name.replace(/'/g, "''")}'`;
@@ -1213,11 +1213,26 @@ async function locateTransactionRows(ids: string[]): Promise<Map<string, Transac
 
   // The reply lists the tabs in the order they were asked for.
   const valueRanges = response.data.valueRanges ?? [];
-  sheetNames.forEach((sheetName, sheetIndex) => {
-    const rows = valueRanges[sheetIndex]?.values ?? [];
+  return collectTransactionRowRefs(
+    ids,
+    sheetNames.map((sheetName, index) => ({ sheetName, rows: valueRanges[index]?.values ?? [] }))
+  );
+}
+
+/**
+ * Where each wanted id sits, given every tab's rows from row 2 down (row 1 is the header).
+ * Column A is the id and column H the status; a blank status means active.
+ */
+export function collectTransactionRowRefs(
+  ids: string[],
+  tabs: Array<{ sheetName: string; rows: string[][] }>
+): Map<string, TransactionRowRef[]> {
+  const wanted = new Set(ids);
+  const found = new Map<string, TransactionRowRef[]>();
+  for (const { sheetName, rows } of tabs) {
     rows.forEach((row, rowIndex) => {
       const id = normaliseCell(row[0]);
-      if (!wanted.has(id)) return;
+      if (!id || !wanted.has(id)) return;
       const refs = found.get(id) ?? [];
       refs.push({
         sheetName,
@@ -1226,9 +1241,17 @@ async function locateTransactionRows(ids: string[]): Promise<Map<string, Transac
       });
       found.set(id, refs);
     });
-  });
-
+  }
   return found;
+}
+
+/** Every active copy of each id after the first: the rows a duplicate cleanup removes. */
+export function extraActiveCopies(located: Map<string, TransactionRowRef[]>): TransactionRowRef[] {
+  const extras: TransactionRowRef[] = [];
+  for (const refs of located.values()) {
+    extras.push(...refs.filter((ref) => ref.status === "active").slice(1));
+  }
+  return extras;
 }
 
 async function markRowsDeleted(refs: TransactionRowRef[]): Promise<void> {
@@ -1266,13 +1289,16 @@ export async function softDeleteTransactions(ids: string[]): Promise<number> {
  * many it removed. Both instances pick the same copies, so running it twice is harmless.
  */
 export async function softDeleteDuplicateTransactions(ids: string[]): Promise<number> {
-  const located = await locateTransactionRows(ids);
-  const extras: TransactionRowRef[] = [];
-  for (const refs of located.values()) {
-    extras.push(...refs.filter((ref) => ref.status === "active").slice(1));
-  }
+  const extras = extraActiveCopies(await locateTransactionRows(ids));
   await markRowsDeleted(extras);
   return extras.length;
+}
+
+/** True for a sheet row that holds no transaction at all: no id, no time and no amount. */
+export function isBlankLedgerRow(
+  row: Pick<FinanceTransaction, "transactionId" | "timestamp" | "amount">
+): boolean {
+  return !row.transactionId && !row.timestamp && !row.amount;
 }
 
 function shiftMonthKey(monthKey: string, months: number): string {
@@ -1304,6 +1330,8 @@ export async function listTransactionsBetween(
 
     const rows = await listTransactionsFromSheet(sheetName, { failOnReadError: true });
     for (const row of rows) {
+      // A tab can hold a row with nothing but a formula far to the right; it is not a payment.
+      if (isBlankLedgerRow(row)) continue;
       const date = parseSingaporeTimestamp(row.timestamp);
       if (!date) {
         undated++;
