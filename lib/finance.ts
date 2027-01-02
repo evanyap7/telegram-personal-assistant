@@ -1186,29 +1186,93 @@ export async function findTransactionRowById(
 
 /** Which of these ledger ids already exist, in any status. One read covers every tab; throws if it fails. */
 export async function findExistingTransactionIds(ids: string[]): Promise<Set<string>> {
+  return new Set((await locateTransactionRows(ids)).keys());
+}
+
+type TransactionRowRef = { sheetName: string; rowNumber: number; status: string };
+
+function quoteSheetName(name: string): string {
+  return `'${name.replace(/'/g, "''")}'`;
+}
+
+/** Every row holding one of these ids, in any status, in tab then row order. Throws if the read fails. */
+async function locateTransactionRows(ids: string[]): Promise<Map<string, TransactionRowRef[]>> {
   const wanted = new Set(ids);
-  const found = new Set<string>();
+  const found = new Map<string, TransactionRowRef[]>();
   if (wanted.size === 0) return found;
 
   const sheetNames = await getAllTransactionSheetNames();
   if (sheetNames.length === 0) return found;
 
-  const sheets = getSheetsClient();
   const response = await withExponentialBackoff(() =>
-    sheets.spreadsheets.values.batchGet({
+    getSheetsClient().spreadsheets.values.batchGet({
       spreadsheetId: getSpreadsheetId(),
-      ranges: sheetNames.map((name) => `'${name.replace(/'/g, "''")}'!A2:A`),
+      ranges: sheetNames.map((name) => `${quoteSheetName(name)}!A2:H`),
     })
   );
 
-  for (const range of response.data.valueRanges ?? []) {
-    for (const row of range.values ?? []) {
+  // The reply lists the tabs in the order they were asked for.
+  const valueRanges = response.data.valueRanges ?? [];
+  sheetNames.forEach((sheetName, sheetIndex) => {
+    const rows = valueRanges[sheetIndex]?.values ?? [];
+    rows.forEach((row, rowIndex) => {
       const id = normaliseCell(row[0]);
-      if (wanted.has(id)) found.add(id);
-    }
-  }
+      if (!wanted.has(id)) return;
+      const refs = found.get(id) ?? [];
+      refs.push({
+        sheetName,
+        rowNumber: rowIndex + 2,
+        status: (normaliseCell(row[7]) || "active").toLowerCase(),
+      });
+      found.set(id, refs);
+    });
+  });
 
   return found;
+}
+
+async function markRowsDeleted(refs: TransactionRowRef[]): Promise<void> {
+  if (refs.length === 0) return;
+  const deletedAt = new Date().toISOString();
+
+  await withExponentialBackoff(() =>
+    getSheetsClient().spreadsheets.values.batchUpdate({
+      spreadsheetId: getSpreadsheetId(),
+      requestBody: {
+        valueInputOption: "RAW",
+        data: refs.map((ref) => ({
+          range: `${quoteSheetName(ref.sheetName)}!H${ref.rowNumber}:I${ref.rowNumber}`,
+          values: [["deleted", deletedAt]],
+        })),
+      },
+    })
+  );
+}
+
+/**
+ * Soft-deletes every active row holding one of these ids, with one read and one write
+ * however many ids there are. Returns how many rows it deleted. Throws if the read fails.
+ */
+export async function softDeleteTransactions(ids: string[]): Promise<number> {
+  const located = await locateTransactionRows(ids);
+  const active = [...located.values()].flat().filter((ref) => ref.status === "active");
+  await markRowsDeleted(active);
+  return active.length;
+}
+
+/**
+ * Two server instances handling the same tap can each append a row with the same id.
+ * This keeps the first active copy of each id and soft-deletes the rest, and returns how
+ * many it removed. Both instances pick the same copies, so running it twice is harmless.
+ */
+export async function softDeleteDuplicateTransactions(ids: string[]): Promise<number> {
+  const located = await locateTransactionRows(ids);
+  const extras: TransactionRowRef[] = [];
+  for (const refs of located.values()) {
+    extras.push(...refs.filter((ref) => ref.status === "active").slice(1));
+  }
+  await markRowsDeleted(extras);
+  return extras.length;
 }
 
 function shiftMonthKey(monthKey: string, months: number): string {
