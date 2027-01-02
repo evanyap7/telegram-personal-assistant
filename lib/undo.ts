@@ -35,7 +35,13 @@ async function executeUndoPayload(
         if (!transactionId) {
           return { success: false, message: "Missing transaction ID for finance undo." };
         }
-        await softDeleteTransaction(transactionId);
+        const removed = await softDeleteTransaction(transactionId);
+        if (!removed) {
+          return {
+            success: false,
+            message: `I could not find that transaction (${action.description}), so nothing was removed.`,
+          };
+        }
         return {
           success: true,
           message: `↩️ Undone: Removed transaction (${action.description}).`,
