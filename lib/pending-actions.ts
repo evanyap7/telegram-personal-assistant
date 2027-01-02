@@ -59,6 +59,7 @@ type PendingActionType =
   | "pending_image"
   | "finance_select"
   | "finance_delete"
+  | "statement_reconcile"
   | "undo";
 
 type PendingStatus = "pending" | "selected" | "confirmed" | "cancelled";
@@ -497,6 +498,58 @@ export async function pruneExpiredPendingActions(
     prunedCount: pruneRowNumbers.length,
     remainingCount: rows.length - pruneRowNumbers.length,
   };
+}
+
+const STATEMENT_RECONCILE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Saves the open rows of a statement reconcile so its buttons keep working for a week. */
+export async function saveStatementReconcileState(input: {
+  userId: number;
+  payload: unknown;
+}): Promise<string> {
+  return savePendingAction({
+    userId: input.userId,
+    actionType: "statement_reconcile",
+    payload: input.payload,
+    expiryMs: STATEMENT_RECONCILE_EXPIRY_MS,
+  });
+}
+
+export async function loadStatementReconcileState<T>(
+  token: string,
+  userId: number
+): Promise<T | null> {
+  const result = await takePendingAction<T>({
+    token,
+    userId,
+    actionType: "statement_reconcile",
+  });
+
+  return result?.payload ?? null;
+}
+
+/** Rewrites the saved rows. Finds the row again by token, since a prune can shift row numbers. */
+export async function updateStatementReconcileState(
+  token: string,
+  userId: number,
+  payload: unknown
+): Promise<boolean> {
+  const row = await findPendingRow(token);
+
+  if (!row || row.userId !== userId || row.actionType !== "statement_reconcile") {
+    return false;
+  }
+
+  await getSheetsClient().spreadsheets.values.update({
+    spreadsheetId: getSpreadsheetId(),
+    range: `${SHEET_NAME}!D${row.rowNumber}`,
+    valueInputOption: "RAW",
+    requestBody: {
+      values: [[JSON.stringify(payload)]],
+    },
+  });
+
+  return true;
 }
 
 const UNDO_EXPIRY_MS = 10 * 60 * 1000;

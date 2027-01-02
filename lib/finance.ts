@@ -648,7 +648,7 @@ export async function addTransactionsBatch(
   const groups = new Map<string, (string | number)[][]>();
 
   for (const input of items) {
-    const transactionId = createTransactionId();
+    const transactionId = input.transactionId ?? createTransactionId();
     const dateObj = resolveTransactionDateObj(input);
     const timestamp = formatSingaporeTimestamp(dateObj);
     const targetSheet = await resolveMonthSheetName(dateObj);
@@ -1182,6 +1182,70 @@ export async function findTransactionRowById(
   }
 
   return null;
+}
+
+/** Which of these ledger ids already exist, in any status. One read covers every tab; throws if it fails. */
+export async function findExistingTransactionIds(ids: string[]): Promise<Set<string>> {
+  const wanted = new Set(ids);
+  const found = new Set<string>();
+  if (wanted.size === 0) return found;
+
+  const sheetNames = await getAllTransactionSheetNames();
+  if (sheetNames.length === 0) return found;
+
+  const sheets = getSheetsClient();
+  const response = await withExponentialBackoff(() =>
+    sheets.spreadsheets.values.batchGet({
+      spreadsheetId: getSpreadsheetId(),
+      ranges: sheetNames.map((name) => `'${name.replace(/'/g, "''")}'!A2:A`),
+    })
+  );
+
+  for (const range of response.data.valueRanges ?? []) {
+    for (const row of range.values ?? []) {
+      const id = normaliseCell(row[0]);
+      if (wanted.has(id)) found.add(id);
+    }
+  }
+
+  return found;
+}
+
+function shiftMonthKey(monthKey: string, months: number): string {
+  const [year, month] = monthKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 + months, 1)).toISOString().slice(0, 7);
+}
+
+/**
+ * Active ledger rows dated from `from` to `to` inclusive (YYYY-MM-DD, Singapore time).
+ * Throws if a tab cannot be read, so a failed read is never mistaken for an empty ledger.
+ */
+export async function listTransactionsBetween(
+  from: string,
+  to: string
+): Promise<FinanceTransaction[]> {
+  // A row whose date was edited stays in its original tab, so read one month either side.
+  const firstMonth = shiftMonthKey(from.slice(0, 7), -1);
+  const lastMonth = shiftMonthKey(to.slice(0, 7), 1);
+  const results: FinanceTransaction[] = [];
+
+  for (const sheetName of await getAllTransactionSheetNames()) {
+    const monthStart = parseMonthYearFromTitle(sheetName);
+    if (monthStart.getTime() > 0) {
+      const monthKey = monthStart.toISOString().slice(0, 7);
+      if (monthKey < firstMonth || monthKey > lastMonth) continue;
+    }
+
+    const rows = await listTransactionsFromSheet(sheetName, { failOnReadError: true });
+    for (const row of rows) {
+      const date = parseSingaporeTimestamp(row.timestamp);
+      if (!date) continue;
+      const day = getSingaporeDateString(date);
+      if (day >= from && day <= to) results.push(row);
+    }
+  }
+
+  return results;
 }
 
 export async function getLatestTransaction(): Promise<FinanceTransaction | null> {
